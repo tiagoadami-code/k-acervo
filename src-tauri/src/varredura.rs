@@ -281,9 +281,32 @@ pub fn varrer_varias(
     let mut reaproveitados: HashSet<i64> = HashSet::new();
     for t in trabalhos.iter_mut() {
         for c in &t.candidatos {
-            let id_movido = sumidos_por_hash
+            let mut id_movido = sumidos_por_hash
                 .get_mut(&c.hash)
                 .and_then(|ids| if ids.is_empty() { None } else { Some(ids.remove(0)) });
+            if id_movido.is_none() {
+                // Documento de uma pasta que não é mais vigiada (ou de fora das partes
+                // percorridas) cujo arquivo não existe mais: foi movido para cá.
+                let mut st = tx
+                    .prepare_cached(
+                        "SELECT id, caminho FROM documento
+                          WHERE hash = ?1 AND ausente_desde IS NULL ORDER BY id",
+                    )
+                    .map_err(erro_bd)?;
+                let mesmos: Vec<(i64, String)> = st
+                    .query_map([&c.hash], |l| Ok((l.get(0)?, l.get(1)?)))
+                    .map_err(erro_bd)?
+                    .collect::<rusqlite::Result<_>>()
+                    .map_err(erro_bd)?;
+                id_movido = mesmos
+                    .into_iter()
+                    .find(|(id, caminho)| {
+                        !reaproveitados.contains(id)
+                            && caminho != &c.caminho
+                            && !Path::new(caminho).exists()
+                    })
+                    .map(|(id, _)| id);
+            }
             match id_movido {
                 Some(id) => {
                     tx.execute(
@@ -659,6 +682,32 @@ mod testes {
             assert_eq!(total(|r| r.ausentes), 0);
             assert_eq!(id_de(&conn, &s.join("README.md")), id);
         }
+    }
+
+    #[test]
+    fn movido_de_pasta_que_deixou_de_ser_vigiada() {
+        // Vigiava o dossiê; parou de vigiar, moveu a pasta para dentro de outra e vigiou esta.
+        let dir = tempfile::tempdir().unwrap();
+        let base = std::path::absolute(dir.path()).unwrap();
+        let antiga = base.join("0002 - CLIENTE");
+        fs::create_dir_all(&antiga).unwrap();
+        fs::write(antiga.join("a.pdf"), "conteudo a").unwrap();
+        let mut conn = catalogo::abrir_em_memoria().unwrap();
+        varrer_sem_progresso(&mut conn, &antiga);
+        let id = id_de(&conn, &antiga.join("a.pdf"));
+
+        let nova = base.join("PESSOA JURIDICA");
+        fs::create_dir_all(&nova).unwrap();
+        fs::rename(&antiga, nova.join("0002 - CLIENTE")).unwrap();
+        let r = varrer_sem_progresso(&mut conn, &nova);
+        assert_eq!((r.movidos, r.novos, r.copias), (1, 0, 0));
+        assert_eq!(id_de(&conn, &nova.join("0002 - CLIENTE").join("a.pdf")), id);
+        assert_eq!(catalogo::total_documentos(&conn).unwrap(), 1);
+
+        // Uma cópia de verdade (o original continua lá) segue sendo cópia.
+        fs::copy(nova.join("0002 - CLIENTE").join("a.pdf"), base.join("fora.pdf")).unwrap();
+        let r = varrer_sem_progresso(&mut conn, &base);
+        assert_eq!((r.movidos, r.copias), (0, 1));
     }
 
     #[test]
