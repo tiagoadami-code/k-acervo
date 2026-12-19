@@ -317,6 +317,42 @@ fn salvar_ficha(
     }
 }
 
+/// Troca a pasta vigiada pela pasta acima dela (quando a vigiada é um dossiê): leva o arquivo
+/// de esquema para cima (sem substituir outro) e para de vigiar a pasta. A tela pede confirmação
+/// antes e, em seguida, inclui a pasta acima com `adicionar_pasta`. Devolve a pasta acima e um
+/// aviso, se o esquema do dossiê ficou onde estava.
+#[tauri::command]
+fn trocar_pela_pasta_acima(
+    estado: State<'_, Estado>,
+    pasta: String,
+) -> Result<(String, Option<String>), String> {
+    let raiz = PathBuf::from(&pasta);
+    let acima = raiz.parent().ok_or("A pasta não tem pasta acima.")?.to_path_buf();
+    {
+        let conn = estado.conn.lock().map_err(|e| e.to_string())?;
+        for existente in catalogo::pastas_vigiadas(&conn).map_err(|e| e.to_string())? {
+            let p = std::path::Path::new(&existente);
+            if p != raiz && (acima.starts_with(p) || p.starts_with(&acima)) {
+                return Err(format!(
+                    "A pasta acima já está ou contém outra pasta vigiada ({existente}). \
+                     Pare de vigiar aquela antes."
+                ));
+            }
+        }
+    }
+    let (acima, resultado) = acervo::levar_esquema_para_cima(&raiz)?;
+    let aviso = match resultado {
+        acervo::EsquemaLevado::PastaAcimaJaTinha => Some(format!(
+            "A pasta acima já tinha esquema, e ele foi mantido. O {} que estava no dossiê \
+             ficou lá (o app o ignora); você pode apagá-lo pelo Explorador.",
+            esquema::ARQUIVO_ESQUEMA
+        )),
+        _ => None,
+    };
+    remover_pasta(estado, pasta)?;
+    Ok((acima.to_str().ok_or("Nome de pasta inválido")?.to_string(), aviso))
+}
+
 /// Lê de novo o esquema da pasta e refaz as fichas automáticas.
 #[tauri::command]
 fn reler_esquema(estado: State<'_, Estado>, pasta: String) -> Result<(), String> {
@@ -369,6 +405,7 @@ pub fn run() {
             modelos_esquema,
             aplicar_modelo_esquema,
             aviso_modelo_esquema,
+            trocar_pela_pasta_acima,
             reler_esquema,
             rotulos_esquema,
             ler_cadastro,

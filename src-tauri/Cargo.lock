@@ -1560,7 +1560,7 @@ dependencies = [
 
 [[package]]
 name = "k-acervo"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "notify",
  "regex",

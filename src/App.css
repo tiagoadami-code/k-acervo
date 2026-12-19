@@ -655,3 +655,7 @@ code {
 .tabela-ficha .linha-valor input.outro-valor {
   width: 14rem;
 }
+
+.aviso-esquema button {
+  margin-top: 0.35rem;
+}

@@ -1,6 +1,6 @@
 [package]
 name = "k-acervo"
-version = "0.6.2"
+version = "0.6.3"
 description = "K-Acervo: catálogo, classificação e busca de documentos"
 authors = ["Tiago Adami"]
 edition = "2024"

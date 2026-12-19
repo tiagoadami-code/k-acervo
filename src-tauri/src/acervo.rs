@@ -69,6 +69,33 @@ pub fn criar_esquema(raiz: &Path, texto: &str) -> Result<(), String> {
     f.write_all(texto.as_bytes()).map_err(|e| e.to_string())
 }
 
+/// O que aconteceu com o arquivo de esquema ao trocar o dossiê pela pasta acima.
+#[derive(Debug, PartialEq, Eq)]
+pub enum EsquemaLevado {
+    /// O arquivo foi movido do dossiê para a pasta acima.
+    Movido,
+    /// A pasta acima já tinha esquema: o do dossiê ficou onde estava (é ignorado lá).
+    PastaAcimaJaTinha,
+    /// O dossiê não tinha arquivo de esquema.
+    SemEsquema,
+}
+
+/// Leva o arquivo de esquema da pasta para a pasta acima. Nunca substitui um que já exista.
+pub fn levar_esquema_para_cima(raiz: &Path) -> Result<(PathBuf, EsquemaLevado), String> {
+    let acima = raiz.parent().ok_or("A pasta não tem pasta acima.")?.to_path_buf();
+    let origem = raiz.join(ARQUIVO_ESQUEMA);
+    let destino = acima.join(ARQUIVO_ESQUEMA);
+    if !origem.is_file() {
+        return Ok((acima, EsquemaLevado::SemEsquema));
+    }
+    if destino.exists() {
+        return Ok((acima, EsquemaLevado::PastaAcimaJaTinha));
+    }
+    std::fs::rename(&origem, &destino)
+        .map_err(|e| format!("Não foi possível mover o arquivo de esquema: {e}"))?;
+    Ok((acima, EsquemaLevado::Movido))
+}
+
 /// Refaz a parte automática da ficha (e a situação) dos documentos presentes da pasta.
 /// `ids` = só esses documentos; `None` = todos. Valores manuais nunca são tocados, e uma
 /// faceta com valor manual não recebe valor automático.
@@ -149,6 +176,22 @@ mod testes {
     use super::*;
     use crate::{catalogo, esquema::MODELOS, varredura};
     use std::fs;
+
+    #[test]
+    fn esquema_sobe_para_a_pasta_acima_sem_substituir() {
+        let dir = tempfile::tempdir().unwrap();
+        let dossie = dir.path().join("PESSOA JURIDICA").join("0002 - CLIENTE");
+        fs::create_dir_all(&dossie).unwrap();
+        assert_eq!(levar_esquema_para_cima(&dossie).unwrap().1, EsquemaLevado::SemEsquema);
+        fs::write(dossie.join(ARQUIVO_ESQUEMA), "meu").unwrap();
+        let (acima, r) = levar_esquema_para_cima(&dossie).unwrap();
+        assert_eq!(r, EsquemaLevado::Movido);
+        assert_eq!(fs::read_to_string(acima.join(ARQUIVO_ESQUEMA)).unwrap(), "meu");
+        assert!(!dossie.join(ARQUIVO_ESQUEMA).exists());
+        fs::write(dossie.join(ARQUIVO_ESQUEMA), "outro").unwrap();
+        assert_eq!(levar_esquema_para_cima(&dossie).unwrap().1, EsquemaLevado::PastaAcimaJaTinha);
+        assert_eq!(fs::read_to_string(acima.join(ARQUIVO_ESQUEMA)).unwrap(), "meu", "não substitui");
+    }
 
     #[test]
     fn ficha_automatica_segue_o_esquema() {

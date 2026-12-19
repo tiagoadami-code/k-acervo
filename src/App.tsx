@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { ask, open } from "@tauri-apps/plugin-dialog";
+import { ask, message, open } from "@tauri-apps/plugin-dialog";
 import TelaCadastro from "./Cadastro";
 import TelaFicha from "./Ficha";
 import "./App.css";
@@ -249,6 +249,34 @@ function App() {
     atualizarListas();
   }
 
+  async function vigiarPastaAcima(pasta: string) {
+    const partes = pasta.split(/[\\/]/);
+    const nome = partes.pop();
+    const acima = partes.join("\\");
+    const confirmou = await ask(
+      `Trocar a pasta vigiada pela pasta acima dela?\n\n` +
+        `Hoje: ${pasta}\nPassa a ser: ${acima}\n\n` +
+        `• O arquivo k-acervo.esquema.toml sai de "${nome}" e vai para a pasta acima ` +
+        "(se a pasta acima já tiver um, o dela é mantido).\n" +
+        "• Todos os dossiês da pasta acima passam a ser vigiados.\n" +
+        "• Nenhum documento é movido ou renomeado, e as fichas são mantidas.",
+      { title: "K-Acervo", kind: "info", okLabel: "Trocar", cancelLabel: "Cancelar" },
+    );
+    if (!confirmou) return;
+    setErro(null);
+    try {
+      const [novaPasta, aviso] = await invoke<[string, string | null]>(
+        "trocar_pela_pasta_acima",
+        { pasta },
+      );
+      if (aviso) await message(aviso, { title: "K-Acervo", kind: "info" });
+      await executarVarredura("adicionar_pasta", novaPasta);
+    } catch (e) {
+      setErro(String(e));
+      atualizarListas();
+    }
+  }
+
   async function relerEsquema(pasta: string) {
     setErro(null);
     try {
@@ -308,7 +336,18 @@ function App() {
                             Cadastro…
                           </button>
                           {p.aviso_esquema && (
-                            <div className="aviso-esquema">⚠ {p.aviso_esquema}</div>
+                            <div className="aviso-esquema">
+                              ⚠ {p.aviso_esquema}
+                              <div>
+                                <button
+                                  className="secundario pequeno"
+                                  disabled={varrendo}
+                                  onClick={() => vigiarPastaAcima(p.caminho)}
+                                >
+                                  Vigiar a pasta acima…
+                                </button>
+                              </div>
+                            </div>
                           )}
                           <div className="contagens">
                             {SITUACOES.filter((s) => p.situacoes[s.codigo]).map((s) => (
