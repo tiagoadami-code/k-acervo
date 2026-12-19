@@ -1,6 +1,7 @@
 //! Núcleo do K-Acervo: liga as telas ao catálogo, à varredura, ao vigia e aos esquemas.
 
 mod acervo;
+mod busca;
 mod cadastro;
 mod catalogo;
 mod esquema;
@@ -353,6 +354,73 @@ fn trocar_pela_pasta_acima(
     Ok((acima.to_str().ok_or("Nome de pasta inválido")?.to_string(), aviso))
 }
 
+#[derive(Serialize)]
+struct ResultadoBusca {
+    #[serde(flatten)]
+    resultado: busca::Resultado,
+    /// Nomes das facetas e dos tipos de documento de todos os acervos.
+    rotulos: esquema::Rotulos,
+    /// Pasta vigiada → nome do acervo.
+    acervos: std::collections::BTreeMap<String, String>,
+}
+
+/// Busca por nome e ficha em todas as pastas vigiadas (ou numa), com filtros e contagens.
+#[tauri::command]
+fn buscar(
+    estado: State<'_, Estado>,
+    filtros: busca::Filtros,
+    limite: usize,
+) -> Result<ResultadoBusca, String> {
+    let conn = estado.conn.lock().map_err(|e| e.to_string())?;
+    let pastas = catalogo::pastas_vigiadas(&conn).map_err(|e| e.to_string())?;
+    let resultado = busca::buscar(&conn, &filtros, &pastas, limite).map_err(|e| e.to_string())?;
+    let mut rotulos = esquema::Rotulos {
+        acervo: String::new(),
+        facetas: Default::default(),
+        tipos: Default::default(),
+    };
+    let mut acervos = std::collections::BTreeMap::new();
+    for p in &pastas {
+        if let acervo::EstadoEsquema::Carregado(e) = estado.esquemas.obter(std::path::Path::new(p)) {
+            let r = e.rotulos();
+            for (k, v) in r.facetas {
+                rotulos.facetas.entry(k).or_insert(v);
+            }
+            for (k, v) in r.tipos {
+                rotulos.tipos.entry(k).or_insert(v);
+            }
+            acervos.insert(p.clone(), r.acervo);
+        }
+    }
+    Ok(ResultadoBusca { resultado, rotulos, acervos })
+}
+
+fn caminho_do_documento(estado: &Estado, documento_id: i64) -> Result<PathBuf, String> {
+    let conn = estado.conn.lock().map_err(|e| e.to_string())?;
+    let caminho: String = conn
+        .query_row("SELECT caminho FROM documento WHERE id = ?1", [documento_id], |l| l.get(0))
+        .map_err(|_| "Documento não encontrado no catálogo.".to_string())?;
+    let caminho = PathBuf::from(caminho);
+    if !caminho.exists() {
+        return Err(format!("O arquivo não foi encontrado: {}", caminho.display()));
+    }
+    Ok(caminho)
+}
+
+/// Abre o documento no programa padrão do Windows (só leitura pelo app: nada é alterado).
+#[tauri::command]
+fn abrir_documento(estado: State<'_, Estado>, documento_id: i64) -> Result<(), String> {
+    let caminho = caminho_do_documento(&estado, documento_id)?;
+    tauri_plugin_opener::open_path(&caminho, None::<&str>).map_err(|e| e.to_string())
+}
+
+/// Abre o Explorador na pasta do documento, com ele selecionado.
+#[tauri::command]
+fn mostrar_na_pasta(estado: State<'_, Estado>, documento_id: i64) -> Result<(), String> {
+    let caminho = caminho_do_documento(&estado, documento_id)?;
+    tauri_plugin_opener::reveal_item_in_dir(&caminho).map_err(|e| e.to_string())
+}
+
 /// Lê de novo o esquema da pasta e refaz as fichas automáticas.
 #[tauri::command]
 fn reler_esquema(estado: State<'_, Estado>, pasta: String) -> Result<(), String> {
@@ -406,6 +474,9 @@ pub fn run() {
             aplicar_modelo_esquema,
             aviso_modelo_esquema,
             trocar_pela_pasta_acima,
+            buscar,
+            abrir_documento,
+            mostrar_na_pasta,
             reler_esquema,
             rotulos_esquema,
             ler_cadastro,

@@ -63,6 +63,17 @@ const MIGRACOES: &[&str] = &[
     );
     CREATE INDEX ficha_faceta_valor ON ficha(faceta, valor);
     "#,
+    // 4 — índice de busca (texto completo, sem acentos e sem diferença de maiúsculas).
+    //     Uma linha por documento (rowid = documento.id). É derivado: pode ser refeito a
+    //     qualquer momento a partir do caminho e da ficha.
+    r#"
+    CREATE VIRTUAL TABLE busca USING fts5(
+        nome,    -- nome do arquivo
+        pastas,  -- pastas do caminho, a partir da pasta vigiada
+        ficha,   -- valores da ficha (e nomes dos tipos de documento)
+        tokenize = 'unicode61 remove_diacritics 2'
+    );
+    "#,
 ];
 
 /// Abre (ou cria) o catálogo no arquivo indicado e aplica as migrações pendentes.
@@ -153,7 +164,12 @@ pub fn listar_documentos(
         },
     )?;
     let mut documentos: Vec<DocumentoListado> = linhas.collect::<rusqlite::Result<_>>()?;
-    let mut st = conn.prepare(
+    carregar_fichas(conn, &mut documentos)?;
+    Ok(documentos)
+}
+
+fn carregar_fichas(conn: &Connection, documentos: &mut [DocumentoListado]) -> rusqlite::Result<()> {
+    let mut st = conn.prepare_cached(
         "SELECT faceta, valor, origem FROM ficha WHERE documento_id = ?1 ORDER BY rowid",
     )?;
     for d in documentos.iter_mut() {
@@ -162,6 +178,32 @@ pub fn listar_documentos(
         })?;
         d.ficha = valores.collect::<rusqlite::Result<_>>()?;
     }
+    Ok(())
+}
+
+/// Os documentos indicados, na ordem dada, com a ficha.
+pub fn documentos_por_id(conn: &Connection, ids: &[i64]) -> rusqlite::Result<Vec<DocumentoListado>> {
+    let mut st = conn.prepare_cached(
+        "SELECT id, caminho, hash, tamanho, ausente_desde IS NOT NULL, situacao, motivo
+           FROM documento WHERE id = ?1",
+    )?;
+    let mut documentos = Vec::with_capacity(ids.len());
+    for id in ids {
+        let d = st.query_row([id], |l| {
+            Ok(DocumentoListado {
+                id: l.get(0)?,
+                caminho: l.get(1)?,
+                hash: l.get(2)?,
+                tamanho: l.get(3)?,
+                ausente: l.get(4)?,
+                situacao: l.get(5)?,
+                motivo: l.get(6)?,
+                ficha: Vec::new(),
+            })
+        })?;
+        documentos.push(d);
+    }
+    carregar_fichas(conn, &mut documentos)?;
     Ok(documentos)
 }
 

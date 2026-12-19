@@ -1,6 +1,6 @@
 //! Acervos: cada pasta vigiada com o seu esquema, e a ficha automática dos documentos.
 
-use crate::esquema::{ARQUIVO_ESQUEMA, EsquemaCompilado};
+use crate::esquema::{ARQUIVO_ESQUEMA, EsquemaCompilado, FACETA_TIPO};
 use crate::varredura::prefixo_da_pasta;
 use rusqlite::{Connection, params};
 use std::collections::HashMap;
@@ -136,12 +136,13 @@ pub fn atualizar_fichas(
     for (id, caminho) in &documentos {
         tx.execute("DELETE FROM ficha WHERE documento_id = ?1 AND origem = 'automatica'", [id])
             .map_err(erro_bd)?;
+        let relativo = &caminho[prefixo.len()..];
         let Some(esquema) = esquema else {
             tx.execute("UPDATE documento SET situacao = NULL, motivo = NULL WHERE id = ?1", [id])
                 .map_err(erro_bd)?;
+            indexar_documento(&tx, *id, relativo, None).map_err(erro_bd)?;
             continue;
         };
-        let relativo = &caminho[prefixo.len()..];
         let c = esquema.classificar(Path::new(relativo));
         // Facetas com valor manual: o automático não entra (o manual vence).
         let manuais: Vec<String> = {
@@ -166,9 +167,35 @@ pub fn atualizar_fichas(
             params![id, c.situacao.codigo(), c.motivo],
         )
         .map_err(erro_bd)?;
+        indexar_documento(&tx, *id, relativo, Some(esquema)).map_err(erro_bd)?;
     }
     tx.commit().map_err(erro_bd)?;
     Ok(documentos.len())
+}
+
+/// Regrava o documento no índice de busca: nome, pastas e a ficha atual (manual e automática),
+/// com o nome completo dos tipos de documento.
+fn indexar_documento(
+    conn: &Connection,
+    id: i64,
+    relativo: &str,
+    esquema: Option<&EsquemaCompilado>,
+) -> rusqlite::Result<()> {
+    let valores: Vec<(String, String)> = {
+        let mut st = conn.prepare_cached("SELECT faceta, valor FROM ficha WHERE documento_id = ?1")?;
+        let linhas = st.query_map([id], |l| Ok((l.get(0)?, l.get(1)?)))?;
+        linhas.collect::<rusqlite::Result<_>>()?
+    };
+    let mut texto: Vec<String> = Vec::new();
+    for (faceta, valor) in valores {
+        if faceta == FACETA_TIPO {
+            if let Some(t) = esquema.and_then(|e| e.esquema.tipos.iter().find(|t| t.codigo == valor)) {
+                texto.push(t.nome.clone());
+            }
+        }
+        texto.push(valor);
+    }
+    crate::busca::indexar(conn, id, relativo, &texto.join(" · "))
 }
 
 #[cfg(test)]

@@ -4,6 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import { ask, message, open } from "@tauri-apps/plugin-dialog";
 import TelaCadastro from "./Cadastro";
 import TelaFicha from "./Ficha";
+import TelaBusca, { type BuscaRef } from "./Busca";
 import "./App.css";
 
 type InfoCatalogo = { arquivo: string; total_documentos: number };
@@ -112,6 +113,10 @@ function App() {
   const [rotulos, setRotulos] = useState<Rotulos | null>(null);
   const [cadastroDe, setCadastroDe] = useState<string | null>(null);
   const [fichaDe, setFichaDe] = useState<number | null>(null);
+  const [buscaAberta, setBuscaAberta] = useState(false);
+  // Muda quando o catálogo muda, para a busca refazer a consulta.
+  const [versaoCatalogo, setVersaoCatalogo] = useState(0);
+  const busca = useRef<BuscaRef>(null);
 
   // A pasta e o filtro selecionados também são lidos dentro do aviso do vigia.
   const selecionadaRef = useRef<string | null>(null);
@@ -161,11 +166,22 @@ function App() {
         );
       }
       atualizarListas();
+      setVersaoCatalogo((v) => v + 1);
       if (selecionadaRef.current === pasta) carregarDocumentos(pasta);
     });
+    // Ctrl + K abre a busca de qualquer lugar.
+    function atalho(e: KeyboardEvent) {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setBuscaAberta(true);
+        setTimeout(() => busca.current?.focar(), 0);
+      }
+    }
+    window.addEventListener("keydown", atalho);
     return () => {
       pararProgresso.then((f) => f());
       pararVigia.then((f) => f());
+      window.removeEventListener("keydown", atalho);
     };
   }, []);
 
@@ -296,10 +312,28 @@ function App() {
     <div className="app">
       <header className="topo">
         <h1>K-Acervo</h1>
+        <button
+          className="abrir-busca"
+          onClick={() => {
+            setBuscaAberta(true);
+            setTimeout(() => busca.current?.focar(), 0);
+          }}
+        >
+          Buscar… <kbd>Ctrl</kbd> + <kbd>K</kbd>
+        </button>
         <span className="versao">Versão {versao}</span>
       </header>
 
       <main className="conteudo">
+        {buscaAberta && (
+          <TelaBusca
+            ref={busca}
+            versao={versaoCatalogo}
+            onFicha={setFichaDe}
+            onFechar={() => setBuscaAberta(false)}
+          />
+        )}
+
         <section className="cartao">
           <div className="titulo-linha">
             <h2>Pastas vigiadas</h2>
@@ -601,6 +635,7 @@ function App() {
           onFechar={() => setCadastroDe(null)}
           onSalvo={() => {
             atualizarListas();
+            setVersaoCatalogo((v) => v + 1);
             if (selecionadaRef.current === cadastroDe) carregarDocumentos(cadastroDe);
           }}
         />
@@ -611,6 +646,7 @@ function App() {
           documentoId={fichaDe}
           onFechar={() => setFichaDe(null)}
           onSalvo={() => {
+            setVersaoCatalogo((v) => v + 1);
             if (selecionadaRef.current) carregarDocumentos(selecionadaRef.current);
           }}
         />
