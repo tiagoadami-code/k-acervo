@@ -109,7 +109,6 @@ pub struct ValorFicha {
 
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct DocumentoListado {
-    #[serde(skip)]
     pub id: i64,
     pub caminho: String,
     pub hash: String,

@@ -585,3 +585,58 @@ code {
 .novo-tipo input:nth-child(3) {
   flex: 1;
 }
+
+/* ---------- Ficha do documento ---------- */
+
+.valor.manual {
+  background: #fff4d6;
+  border: 1px solid #f0c75e;
+}
+
+.ficha-tela {
+  max-width: 980px;
+  margin: 0 auto;
+}
+
+.tabela-ficha th {
+  width: 12rem;
+  vertical-align: top;
+  padding-top: 0.55rem;
+}
+
+.tabela-ficha td {
+  vertical-align: top;
+  padding-top: 0.4rem;
+  padding-bottom: 0.4rem;
+}
+
+.tabela-ficha td.botoes {
+  width: 15rem;
+  white-space: nowrap;
+}
+
+.tabela-ficha td.botoes button + button {
+  margin-left: 0.3rem;
+}
+
+.tabela-ficha .edicao {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  align-items: flex-start;
+}
+
+.tabela-ficha .linha-valor {
+  display: flex;
+  gap: 0.4rem;
+}
+
+.tabela-ficha .linha-valor input,
+.tabela-ficha .linha-valor select {
+  width: 26rem;
+}
+
+.ficha .origem {
+  color: #7b8794;
+  margin-left: 0.3rem;
+}

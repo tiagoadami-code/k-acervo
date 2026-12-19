@@ -70,7 +70,8 @@ pub fn criar_esquema(raiz: &Path, texto: &str) -> Result<(), String> {
 }
 
 /// Refaz a parte automática da ficha (e a situação) dos documentos presentes da pasta.
-/// `ids` = só esses documentos; `None` = todos. Valores manuais nunca são tocados.
+/// `ids` = só esses documentos; `None` = todos. Valores manuais nunca são tocados, e uma
+/// faceta com valor manual não recebe valor automático.
 /// Com esquema com erro, nada muda.
 pub fn atualizar_fichas(
     conn: &mut Connection,
@@ -115,7 +116,17 @@ pub fn atualizar_fichas(
         };
         let relativo = &caminho[prefixo.len()..];
         let c = esquema.classificar(Path::new(relativo));
-        for (faceta, valor) in &c.valores {
+        // Facetas com valor manual: o automático não entra (o manual vence).
+        let manuais: Vec<String> = {
+            let mut st = tx
+                .prepare_cached(
+                    "SELECT DISTINCT faceta FROM ficha WHERE documento_id = ?1 AND origem = 'manual'",
+                )
+                .map_err(erro_bd)?;
+            let linhas = st.query_map([id], |l| l.get(0)).map_err(erro_bd)?;
+            linhas.collect::<rusqlite::Result<_>>().map_err(erro_bd)?
+        };
+        for (faceta, valor) in c.valores.iter().filter(|(f, _)| !manuais.contains(f)) {
             tx.execute(
                 "INSERT OR IGNORE INTO ficha (documento_id, faceta, valor, origem)
                  VALUES (?1, ?2, ?3, 'automatica')",

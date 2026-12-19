@@ -4,6 +4,7 @@ mod acervo;
 mod cadastro;
 mod catalogo;
 mod esquema;
+mod ficha;
 mod varredura;
 mod vigia;
 
@@ -260,6 +261,50 @@ fn desfazer_cadastro(estado: State<'_, Estado>, pasta: String) -> Result<(), Str
     reler_esquema(estado, pasta)
 }
 
+/// Pasta vigiada (raiz do acervo) que contém o documento, e o caminho dele.
+fn raiz_do_documento(conn: &Connection, documento_id: i64) -> Result<PathBuf, String> {
+    let caminho: String = conn
+        .query_row("SELECT caminho FROM documento WHERE id = ?1", [documento_id], |l| l.get(0))
+        .map_err(|_| "Documento não encontrado no catálogo.".to_string())?;
+    catalogo::pastas_vigiadas(conn)
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .find(|p| caminho.starts_with(&varredura::prefixo_da_pasta(p)))
+        .map(PathBuf::from)
+        .ok_or_else(|| "O documento não está numa pasta vigiada.".to_string())
+}
+
+/// Ficha do documento, com todas as facetas do esquema do acervo.
+#[tauri::command]
+fn ler_ficha(estado: State<'_, Estado>, documento_id: i64) -> Result<ficha::Ficha, String> {
+    let conn = estado.conn.lock().map_err(|e| e.to_string())?;
+    let raiz = raiz_do_documento(&conn, documento_id)?;
+    match estado.esquemas.obter(&raiz) {
+        acervo::EstadoEsquema::Carregado(e) => ficha::montar(&conn, documento_id, &e),
+        acervo::EstadoEsquema::ComErro(e) => Err(e),
+        acervo::EstadoEsquema::Sem => Err("Esta pasta não tem esquema: aplique um esquema antes \
+                                           de editar a ficha."
+            .into()),
+    }
+}
+
+/// Grava as alterações manuais da ficha (só no catálogo; nenhum arquivo é alterado).
+#[tauri::command]
+fn salvar_ficha(
+    estado: State<'_, Estado>,
+    documento_id: i64,
+    alteracoes: Vec<ficha::Alteracao>,
+) -> Result<ficha::Ficha, String> {
+    let mut conn = estado.conn.lock().map_err(|e| e.to_string())?;
+    let raiz = raiz_do_documento(&conn, documento_id)?;
+    let estado_esquema = estado.esquemas.obter(&raiz);
+    ficha::salvar(&mut conn, documento_id, &raiz, &estado_esquema, &alteracoes)?;
+    match &estado_esquema {
+        acervo::EstadoEsquema::Carregado(e) => ficha::montar(&conn, documento_id, e),
+        _ => Err("Esquema indisponível".into()),
+    }
+}
+
 /// Lê de novo o esquema da pasta e refaz as fichas automáticas.
 #[tauri::command]
 fn reler_esquema(estado: State<'_, Estado>, pasta: String) -> Result<(), String> {
@@ -315,7 +360,9 @@ pub fn run() {
             rotulos_esquema,
             ler_cadastro,
             salvar_cadastro,
-            desfazer_cadastro
+            desfazer_cadastro,
+            ler_ficha,
+            salvar_ficha
         ])
         .run(tauri::generate_context!())
         .expect("erro ao iniciar o K-Acervo");
