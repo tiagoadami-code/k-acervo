@@ -295,8 +295,14 @@ pub fn aplicar(texto: &str, novo: &CadastroEditado) -> Result<(String, Vec<Strin
         }
     }
 
-    let novo_texto = doc.to_string();
-    if !mudancas.is_empty() {
+    // Mantém as quebras de linha do arquivo (o Bloco de Notas do Windows usa CRLF).
+    let mut novo_texto = doc.to_string().replace("\r\n", "\n");
+    if texto.contains("\r\n") {
+        novo_texto = novo_texto.replace('\n', "\r\n");
+    }
+    if mudancas.is_empty() {
+        novo_texto = texto.to_string();
+    } else {
         EsquemaCompilado::de_texto(&novo_texto)
             .map_err(|e| format!("As alterações deixariam o esquema com erro.\n{e}"))?;
     }
@@ -612,7 +618,13 @@ mod testes {
     use super::*;
     use crate::esquema::MODELOS;
 
+    /// Os modelos com quebras de linha "\n" (no Windows o Git pode trazê-los com CRLF).
+    fn lf(texto: &str) -> String {
+        texto.replace("\r\n", "\n")
+    }
+
     fn editado(texto: &str) -> CadastroEditado {
+        let texto = &texto.replace("\r\n", "\n");
         let (_, facetas, tipos) = ler(texto).unwrap();
         CadastroEditado { facetas, tipos }
     }
@@ -627,8 +639,19 @@ mod testes {
     }
 
     #[test]
+    fn mantem_quebras_de_linha_do_windows() {
+        let texto = MODELOS[1].2.replace("\r\n", "\n").replace('\n', "\r\n");
+        let mut e = editado(&texto);
+        e.facetas[0].valores = vec!["Tributário".into(), "Societário".into()];
+        let (novo, mudancas) = aplicar(&texto, &e).unwrap();
+        assert_eq!(mudancas.len(), 1);
+        assert!(!novo.replace("\r\n", "").contains('\n'), "só CRLF");
+        assert_eq!(novo.matches("\r\n").count(), texto.matches("\r\n").count() + 1);
+    }
+
+    #[test]
     fn edita_valores_e_nomes_mantendo_comentarios() {
-        let texto = MODELOS[0].2;
+        let texto = &lf(MODELOS[0].2);
         let mut e = editado(texto);
         let especie = e.facetas.iter_mut().find(|f| f.codigo == "especie").unwrap();
         especie.valores = vec!["Federal".into(), "Estadual".into(), "Municipal".into()];
@@ -655,7 +678,7 @@ mod testes {
 
     #[test]
     fn troca_pasta_de_destino_e_inclui_tipo() {
-        let texto = MODELOS[1].2;
+        let texto = &lf(MODELOS[1].2);
         let mut e = editado(texto);
         e.tipos.iter_mut().find(|t| t.codigo == "NORMA").unwrap().destinos[0].pasta =
             r"01 - Normas\**".into();
@@ -679,7 +702,7 @@ mod testes {
 
     #[test]
     fn destino_com_condicao() {
-        let texto = MODELOS[0].2;
+        let texto = &lf(MODELOS[0].2);
         let mut e = editado(texto);
         let esocial = e.tipos.iter_mut().find(|t| t.codigo == "ESOCIAL").unwrap();
         assert_eq!(esocial.destinos.len(), 2);
@@ -692,7 +715,7 @@ mod testes {
 
     #[test]
     fn recusa_o_que_deixaria_o_esquema_com_erro() {
-        let texto = MODELOS[0].2;
+        let texto = &lf(MODELOS[0].2);
         // Excluir uma faceta usada na regra de nome.
         let mut e = editado(texto);
         e.facetas.retain(|f| f.codigo != "tipo_arquivo");
