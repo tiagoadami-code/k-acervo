@@ -77,25 +77,51 @@ impl Vigia {
                             Err(RecvTimeoutError::Disconnected) => return,
                         }
                     }
+                    // Pastas que deixaram de existir são avisadas à parte; as demais são
+                    // varridas juntas, para reconhecer arquivos movidos de uma para outra.
+                    let mut pedidos: Vec<(PathBuf, Vec<PathBuf>)> = Vec::new();
                     for (raiz, pendencia) in pendencias {
-                        let partes: Vec<PathBuf> = if pendencia.completa {
+                        if !raiz.is_dir() {
+                            ao_atualizar(Atualizacao {
+                                pasta: raiz.display().to_string(),
+                                resumo: None,
+                                erro: Some(format!("A pasta não existe: {}", raiz.display())),
+                            });
+                            continue;
+                        }
+                        let partes = if pendencia.completa {
                             Vec::new()
                         } else {
                             pendencia.partes.into_iter().collect()
                         };
-                        let resultado = match conn.lock() {
-                            Ok(mut c) => varredura::varrer_partes(&mut c, &raiz, &partes, |_| {}),
-                            Err(e) => Err(e.to_string()),
-                        };
-                        let (resumo, erro) = match resultado {
-                            Ok(r) => (Some(r), None),
-                            Err(e) => (None, Some(e)),
-                        };
-                        ao_atualizar(Atualizacao {
-                            pasta: raiz.display().to_string(),
-                            resumo,
-                            erro,
-                        });
+                        pedidos.push((raiz, partes));
+                    }
+                    if pedidos.is_empty() {
+                        continue;
+                    }
+                    let resultado = match conn.lock() {
+                        Ok(mut c) => varredura::varrer_varias(&mut c, &pedidos, |_| {}),
+                        Err(e) => Err(e.to_string()),
+                    };
+                    match resultado {
+                        Ok(resumos) => {
+                            for r in resumos {
+                                ao_atualizar(Atualizacao {
+                                    pasta: r.pasta.clone(),
+                                    resumo: Some(r),
+                                    erro: None,
+                                });
+                            }
+                        }
+                        Err(e) => {
+                            for (raiz, _) in &pedidos {
+                                ao_atualizar(Atualizacao {
+                                    pasta: raiz.display().to_string(),
+                                    resumo: None,
+                                    erro: Some(e.clone()),
+                                });
+                            }
+                        }
                     }
                 }
             })

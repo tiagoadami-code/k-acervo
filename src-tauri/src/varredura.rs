@@ -50,6 +50,8 @@ pub struct GrupoDuplicado {
 pub struct Resumo {
     pub pasta: String,
     pub novos: u64,
+    /// Dos novos, quantos têm o mesmo conteúdo de um documento já catalogado (cópias).
+    pub copias: u64,
     pub movidos: u64,
     pub editados: u64,
     pub inalterados: u64,
@@ -66,6 +68,16 @@ struct Candidato {
     hash: String,
     tamanho: i64,
     modificado_em: i64,
+}
+
+/// Uma pasta vigiada dentro de uma varredura (que pode abranger várias de uma vez).
+struct Trabalho {
+    prefixo: String,
+    escopos: Vec<PathBuf>,
+    id_varredura: i64,
+    resumo: Resumo,
+    candidatos: Vec<Candidato>,
+    sumidos: Vec<i64>,
 }
 
 /// Varre `pasta` (e subpastas) e atualiza o catálogo. `progresso` é chamado a cada arquivo.
@@ -85,27 +97,44 @@ pub fn varrer_partes(
     conn: &mut Connection,
     pasta: &Path,
     partes: &[PathBuf],
-    mut progresso: impl FnMut(&Progresso),
+    progresso: impl FnMut(&Progresso),
 ) -> Result<Resumo, String> {
-    let raiz = std::path::absolute(pasta).map_err(|e| format!("Pasta inválida: {e}"))?;
-    if !raiz.is_dir() {
-        return Err(format!("A pasta não existe: {}", raiz.display()));
-    }
-    let raiz_txt = raiz
-        .to_str()
-        .ok_or("O nome da pasta tem caracteres que o Windows não consegue representar.")?
-        .to_string();
-    let prefixo = prefixo_da_pasta(&raiz_txt);
-    let escopos = reduzir_escopos(&raiz, partes);
+    let mut resumos = varrer_varias(conn, &[(pasta.to_path_buf(), partes.to_vec())], progresso)?;
+    Ok(resumos.remove(0))
+}
 
-    let mut resumo = Resumo { pasta: raiz_txt.clone(), ..Default::default() };
+/// Varre várias pastas vigiadas **de uma só vez**: primeiro percorre todas, depois reconcilia.
+/// Assim, um arquivo movido de uma pasta vigiada para outra é reconhecido como movido,
+/// qualquer que seja a ordem das pastas. Devolve um resumo por pasta, na mesma ordem.
+pub fn varrer_varias(
+    conn: &mut Connection,
+    pedidos: &[(PathBuf, Vec<PathBuf>)],
+    mut progresso: impl FnMut(&Progresso),
+) -> Result<Vec<Resumo>, String> {
     let tx = conn.transaction().map_err(erro_bd)?;
-    tx.execute("INSERT INTO varredura (pasta) VALUES (?1)", [&raiz_txt]).map_err(erro_bd)?;
-    let id_varredura = tx.last_insert_rowid();
+    let mut trabalhos: Vec<Trabalho> = Vec::new();
+    for (pasta, partes) in pedidos {
+        let raiz = std::path::absolute(pasta).map_err(|e| format!("Pasta inválida: {e}"))?;
+        if !raiz.is_dir() {
+            return Err(format!("A pasta não existe: {}", raiz.display()));
+        }
+        let raiz_txt = raiz
+            .to_str()
+            .ok_or("O nome da pasta tem caracteres que o Windows não consegue representar.")?
+            .to_string();
+        tx.execute("INSERT INTO varredura (pasta) VALUES (?1)", [&raiz_txt]).map_err(erro_bd)?;
+        trabalhos.push(Trabalho {
+            prefixo: prefixo_da_pasta(&raiz_txt),
+            escopos: reduzir_escopos(&raiz, partes),
+            id_varredura: tx.last_insert_rowid(),
+            resumo: Resumo { pasta: raiz_txt, ..Default::default() },
+            candidatos: Vec::new(),
+            sumidos: Vec::new(),
+        });
+    }
 
-    let mut candidatos: Vec<Candidato> = Vec::new();
+    // 1. Percorrer todas as pastas: atualiza o que já está no catálogo e separa os caminhos novos.
     let mut analisados = 0u64;
-
     {
         let mut buscar = tx
             .prepare("SELECT id, hash, tamanho, modificado_em FROM documento WHERE caminho = ?1")
@@ -118,183 +147,213 @@ pub fn varrer_partes(
             )
             .map_err(erro_bd)?;
 
-        for entrada in escopos
-            .iter()
-            .filter(|e| e.is_dir())
-            .flat_map(|e| walkdir::WalkDir::new(e).follow_links(false))
-        {
-            let entrada = match entrada {
-                Ok(e) => e,
-                Err(e) => {
+        for t in trabalhos.iter_mut() {
+            let resumo = &mut t.resumo;
+            for entrada in t
+                .escopos
+                .iter()
+                .filter(|e| e.is_dir())
+                .flat_map(|e| walkdir::WalkDir::new(e).follow_links(false))
+            {
+                let entrada = match entrada {
+                    Ok(e) => e,
+                    Err(e) => {
+                        resumo.erros.push(ErroArquivo {
+                            caminho: e.path().map(|p| p.display().to_string()).unwrap_or_default(),
+                            mensagem: format!("Não foi possível ler: {e}"),
+                        });
+                        continue;
+                    }
+                };
+                if !entrada.file_type().is_file() {
+                    continue; // pastas e atalhos simbólicos
+                }
+                let caminho_buf: PathBuf = entrada.path().to_path_buf();
+                let Some(caminho) = caminho_buf.to_str().map(str::to_string) else {
                     resumo.erros.push(ErroArquivo {
-                        caminho: e.path().map(|p| p.display().to_string()).unwrap_or_default(),
-                        mensagem: format!("Não foi possível ler: {e}"),
+                        caminho: caminho_buf.display().to_string(),
+                        mensagem: "Nome com caracteres que o Windows não consegue representar"
+                            .into(),
                     });
                     continue;
-                }
-            };
-            if !entrada.file_type().is_file() {
-                continue; // pastas e atalhos simbólicos
-            }
-            let caminho_buf: PathBuf = entrada.path().to_path_buf();
-            let Some(caminho) = caminho_buf.to_str().map(str::to_string) else {
-                resumo.erros.push(ErroArquivo {
-                    caminho: caminho_buf.display().to_string(),
-                    mensagem: "Nome com caracteres que o Windows não consegue representar".into(),
-                });
-                continue;
-            };
+                };
 
-            analisados += 1;
-            progresso(&Progresso { analisados, caminho_atual: caminho.clone() });
+                analisados += 1;
+                progresso(&Progresso { analisados, caminho_atual: caminho.clone() });
 
-            if deve_ignorar(entrada.file_name().to_str().unwrap_or_default()) {
-                resumo.ignorados += 1;
-                continue;
-            }
-            let meta = match std::fs::symlink_metadata(&caminho_buf) {
-                Ok(m) => m,
-                Err(e) => {
-                    resumo.erros.push(ErroArquivo { caminho, mensagem: e.to_string() });
+                if deve_ignorar(entrada.file_name().to_str().unwrap_or_default()) {
+                    resumo.ignorados += 1;
                     continue;
                 }
-            };
-            if somente_na_nuvem(&meta) {
-                // Ler o arquivo faria o OneDrive/Google Drive baixá-lo inteiro.
-                resumo.somente_nuvem += 1;
-                continue;
-            }
-            let tamanho = meta.len() as i64;
-            let modificado_em = data_modificacao(&meta);
-
-            let existente: Option<(i64, String, i64, i64)> = buscar
-                .query_row([&caminho], |l| Ok((l.get(0)?, l.get(1)?, l.get(2)?, l.get(3)?)))
-                .optional()
-                .map_err(erro_bd)?;
-
-            match existente {
-                Some((id, hash, t, m)) if t == tamanho && m == modificado_em => {
-                    marcar_visto
-                        .execute(params![id, id_varredura, hash, tamanho, modificado_em])
-                        .map_err(erro_bd)?;
-                    resumo.inalterados += 1;
-                }
-                Some((id, hash_antigo, _, _)) => match calcular_hash(&caminho_buf) {
-                    Ok(hash) => {
-                        if hash == hash_antigo {
-                            resumo.inalterados += 1;
-                        } else {
-                            resumo.editados += 1;
-                        }
-                        marcar_visto
-                            .execute(params![id, id_varredura, hash, tamanho, modificado_em])
-                            .map_err(erro_bd)?;
+                let meta = match std::fs::symlink_metadata(&caminho_buf) {
+                    Ok(m) => m,
+                    Err(e) => {
+                        resumo.erros.push(ErroArquivo { caminho, mensagem: e.to_string() });
+                        continue;
                     }
-                    Err(e) => resumo.erros.push(ErroArquivo { caminho, mensagem: e }),
-                },
-                None => match calcular_hash(&caminho_buf) {
-                    Ok(hash) => candidatos.push(Candidato { caminho, hash, tamanho, modificado_em }),
-                    Err(e) => resumo.erros.push(ErroArquivo { caminho, mensagem: e }),
-                },
+                };
+                if somente_na_nuvem(&meta) {
+                    // Ler o arquivo faria o OneDrive/Google Drive baixá-lo inteiro.
+                    resumo.somente_nuvem += 1;
+                    continue;
+                }
+                let tamanho = meta.len() as i64;
+                let modificado_em = data_modificacao(&meta);
+
+                let existente: Option<(i64, String, i64, i64)> = buscar
+                    .query_row([&caminho], |l| Ok((l.get(0)?, l.get(1)?, l.get(2)?, l.get(3)?)))
+                    .optional()
+                    .map_err(erro_bd)?;
+
+                match existente {
+                    Some((id, hash, tam, m)) if tam == tamanho && m == modificado_em => {
+                        marcar_visto
+                            .execute(params![id, t.id_varredura, hash, tamanho, modificado_em])
+                            .map_err(erro_bd)?;
+                        resumo.inalterados += 1;
+                    }
+                    Some((id, hash_antigo, _, _)) => match calcular_hash(&caminho_buf) {
+                        Ok(hash) => {
+                            if hash == hash_antigo {
+                                resumo.inalterados += 1;
+                            } else {
+                                resumo.editados += 1;
+                            }
+                            marcar_visto
+                                .execute(params![id, t.id_varredura, hash, tamanho, modificado_em])
+                                .map_err(erro_bd)?;
+                        }
+                        Err(e) => resumo.erros.push(ErroArquivo { caminho, mensagem: e }),
+                    },
+                    None => match calcular_hash(&caminho_buf) {
+                        Ok(hash) => t.candidatos.push(Candidato {
+                            caminho,
+                            hash,
+                            tamanho,
+                            modificado_em,
+                        }),
+                        Err(e) => resumo.erros.push(ErroArquivo { caminho, mensagem: e }),
+                    },
+                }
             }
         }
     }
 
-    // Documentos que sumiram: os das partes percorridas não vistos agora + os já marcados
-    // como ausentes (em qualquer pasta).
-    let mut sumidos: HashMap<String, Vec<i64>> = HashMap::new();
-    let mut sumidos_desta_pasta: Vec<i64> = Vec::new();
+    // 2. Documentos que sumiram: os das partes percorridas que não foram vistos agora,
+    //    mais os já marcados como ausentes (em qualquer pasta).
+    let mut sumidos_por_hash: HashMap<String, Vec<i64>> = HashMap::new();
     let mut ja_vistos: HashSet<i64> = HashSet::new();
-    for escopo in &escopos {
-        let prefixo_escopo = prefixo_da_pasta(&escopo.to_string_lossy());
-        let n_prefixo = prefixo_escopo.chars().count() as i64;
-        let mut st = tx
-            .prepare(
-                "SELECT id, hash, ausente_desde IS NULL FROM documento
-                  WHERE ultima_varredura IS NOT ?1
-                    AND (ausente_desde IS NOT NULL OR substr(caminho, 1, ?2) = ?3)
-                  ORDER BY id",
-            )
-            .map_err(erro_bd)?;
-        let linhas = st
-            .query_map(params![id_varredura, n_prefixo, prefixo_escopo], |l| {
-                Ok((l.get::<_, i64>(0)?, l.get::<_, String>(1)?, l.get::<_, bool>(2)?))
-            })
-            .map_err(erro_bd)?;
-        for linha in linhas {
-            let (id, hash, presente_ate_agora) = linha.map_err(erro_bd)?;
-            if !ja_vistos.insert(id) {
-                continue;
-            }
-            if presente_ate_agora {
-                sumidos_desta_pasta.push(id);
-            }
-            sumidos.entry(hash).or_default().push(id);
-        }
-    }
-
-    // Caminhos novos: movidos (mesmo hash de um sumido) ou documentos novos.
-    let mut reaproveitados: Vec<i64> = Vec::new();
-    for c in &candidatos {
-        let id_movido = sumidos.get_mut(&c.hash).and_then(|ids| {
-            if ids.is_empty() { None } else { Some(ids.remove(0)) }
-        });
-        match id_movido {
-            Some(id) => {
-                tx.execute(
-                    "UPDATE documento SET caminho = ?2, tamanho = ?3, modificado_em = ?4,
-                            ultima_varredura = ?5, ausente_desde = NULL
-                      WHERE id = ?1",
-                    params![id, c.caminho, c.tamanho, c.modificado_em, id_varredura],
+    for t in trabalhos.iter_mut() {
+        for escopo in &t.escopos {
+            let prefixo_escopo = prefixo_da_pasta(&escopo.to_string_lossy());
+            let mut st = tx
+                .prepare(
+                    "SELECT id, hash, ausente_desde IS NULL FROM documento
+                      WHERE ultima_varredura IS NOT ?1
+                        AND (ausente_desde IS NOT NULL OR substr(caminho, 1, ?2) = ?3)
+                      ORDER BY id",
                 )
                 .map_err(erro_bd)?;
-                reaproveitados.push(id);
-                resumo.movidos += 1;
-            }
-            None => {
-                tx.execute(
-                    "INSERT INTO documento (caminho, hash, tamanho, modificado_em, ultima_varredura)
-                     VALUES (?1, ?2, ?3, ?4, ?5)",
-                    params![c.caminho, c.hash, c.tamanho, c.modificado_em, id_varredura],
+            let linhas = st
+                .query_map(
+                    params![t.id_varredura, prefixo_escopo.chars().count() as i64, prefixo_escopo],
+                    |l| Ok((l.get::<_, i64>(0)?, l.get::<_, String>(1)?, l.get::<_, bool>(2)?)),
                 )
                 .map_err(erro_bd)?;
-                resumo.novos += 1;
+            for linha in linhas {
+                let (id, hash, presente_ate_agora) = linha.map_err(erro_bd)?;
+                if !ja_vistos.insert(id) {
+                    continue;
+                }
+                if presente_ate_agora {
+                    t.sumidos.push(id);
+                }
+                sumidos_por_hash.entry(hash).or_default().push(id);
             }
         }
     }
 
-    // O que sumiu desta pasta e não reapareceu em outro lugar fica marcado como ausente.
-    for id in sumidos_desta_pasta.iter().filter(|id| !reaproveitados.contains(id)) {
+    // 3. Caminhos novos: movido (mesmo hash de um documento que sumiu, em qualquer das pastas)
+    //    ou documento novo. Um novo com o mesmo hash de um documento presente é uma cópia.
+    let mut reaproveitados: HashSet<i64> = HashSet::new();
+    for t in trabalhos.iter_mut() {
+        for c in &t.candidatos {
+            let id_movido = sumidos_por_hash
+                .get_mut(&c.hash)
+                .and_then(|ids| if ids.is_empty() { None } else { Some(ids.remove(0)) });
+            match id_movido {
+                Some(id) => {
+                    tx.execute(
+                        "UPDATE documento SET caminho = ?2, tamanho = ?3, modificado_em = ?4,
+                                ultima_varredura = ?5, ausente_desde = NULL
+                          WHERE id = ?1",
+                        params![id, c.caminho, c.tamanho, c.modificado_em, t.id_varredura],
+                    )
+                    .map_err(erro_bd)?;
+                    reaproveitados.insert(id);
+                    t.resumo.movidos += 1;
+                }
+                None => {
+                    let ja_existe: bool = tx
+                        .query_row(
+                            "SELECT EXISTS (SELECT 1 FROM documento
+                                             WHERE hash = ?1 AND ausente_desde IS NULL)",
+                            [&c.hash],
+                            |l| l.get(0),
+                        )
+                        .map_err(erro_bd)?;
+                    tx.execute(
+                        "INSERT INTO documento
+                                (caminho, hash, tamanho, modificado_em, ultima_varredura)
+                         VALUES (?1, ?2, ?3, ?4, ?5)",
+                        params![c.caminho, c.hash, c.tamanho, c.modificado_em, t.id_varredura],
+                    )
+                    .map_err(erro_bd)?;
+                    t.resumo.novos += 1;
+                    if ja_existe {
+                        t.resumo.copias += 1;
+                    }
+                }
+            }
+        }
+    }
+
+    // 4. O que sumiu e não reapareceu em outro lugar fica marcado como ausente.
+    for t in trabalhos.iter_mut() {
+        for id in t.sumidos.iter().filter(|id| !reaproveitados.contains(id)) {
+            tx.execute("UPDATE documento SET ausente_desde = datetime('now') WHERE id = ?1", [id])
+                .map_err(erro_bd)?;
+            t.resumo.ausentes += 1;
+        }
+    }
+
+    // 5. Duplicados e registro de cada varredura no histórico.
+    let mut resumos = Vec::new();
+    for mut t in trabalhos {
+        t.resumo.duplicados = duplicados(&tx, &t.prefixo).map_err(erro_bd)?;
+        let r = &t.resumo;
         tx.execute(
-            "UPDATE documento SET ausente_desde = datetime('now') WHERE id = ?1",
-            [id],
+            "UPDATE varredura SET concluida_em = datetime('now'), novos = ?2, movidos = ?3,
+                    editados = ?4, inalterados = ?5, ausentes = ?6, ignorados = ?7,
+                    somente_nuvem = ?8, erros = ?9
+              WHERE id = ?1",
+            params![
+                t.id_varredura,
+                r.novos as i64,
+                r.movidos as i64,
+                r.editados as i64,
+                r.inalterados as i64,
+                r.ausentes as i64,
+                r.ignorados as i64,
+                r.somente_nuvem as i64,
+                r.erros.len() as i64
+            ],
         )
         .map_err(erro_bd)?;
-        resumo.ausentes += 1;
+        resumos.push(t.resumo);
     }
-
-    resumo.duplicados = duplicados(&tx, &prefixo).map_err(erro_bd)?;
-
-    tx.execute(
-        "UPDATE varredura SET concluida_em = datetime('now'), novos = ?2, movidos = ?3,
-                editados = ?4, inalterados = ?5, ausentes = ?6, ignorados = ?7,
-                somente_nuvem = ?8, erros = ?9
-          WHERE id = ?1",
-        params![
-            id_varredura,
-            resumo.novos as i64,
-            resumo.movidos as i64,
-            resumo.editados as i64,
-            resumo.inalterados as i64,
-            resumo.ausentes as i64,
-            resumo.ignorados as i64,
-            resumo.somente_nuvem as i64,
-            resumo.erros.len() as i64
-        ],
-    )
-    .map_err(erro_bd)?;
     tx.commit().map_err(erro_bd)?;
-    Ok(resumo)
+    Ok(resumos)
 }
 
 /// Texto que todo caminho dentro da pasta começa com (a pasta + separador).
@@ -566,6 +625,49 @@ mod testes {
         fs::remove_dir_all(&a).unwrap();
         let r = varrer_partes(&mut conn, dir.path(), &[a.clone()], |_| {}).unwrap();
         assert_eq!(r.ausentes, 1);
+    }
+
+    #[test]
+    fn movido_entre_pastas_vigiadas_em_qualquer_ordem() {
+        for inverter in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let x = dir.path().join("XANZILIO");
+            let s = dir.path().join("SOMAMOV");
+            fs::create_dir_all(&x).unwrap();
+            fs::create_dir_all(&s).unwrap();
+            fs::write(x.join("README.md"), "padrao de pastas").unwrap();
+            let mut conn = catalogo::abrir_em_memoria().unwrap();
+            varrer_sem_progresso(&mut conn, &x);
+            varrer_sem_progresso(&mut conn, &s);
+            let id = id_de(&conn, &x.join("README.md"));
+
+            fs::rename(x.join("README.md"), s.join("README.md")).unwrap();
+            let mut pedidos = vec![(x.clone(), vec![]), (s.clone(), vec![])];
+            if inverter {
+                pedidos.reverse();
+            }
+            let r = varrer_varias(&mut conn, &pedidos, |_| {}).unwrap();
+            let total = |f: fn(&Resumo) -> u64| r.iter().map(f).sum::<u64>();
+            assert_eq!(total(|r| r.movidos), 1, "ordem invertida: {inverter}");
+            assert_eq!(total(|r| r.novos), 0);
+            assert_eq!(total(|r| r.ausentes), 0);
+            assert_eq!(id_de(&conn, &s.join("README.md")), id);
+        }
+    }
+
+    #[test]
+    fn copia_e_novo_documento_com_mesmo_hash() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("a.pdf"), "igual").unwrap();
+        let mut conn = catalogo::abrir_em_memoria().unwrap();
+        varrer_sem_progresso(&mut conn, dir.path());
+        fs::copy(dir.path().join("a.pdf"), dir.path().join("a - Copia.pdf")).unwrap();
+        let r = varrer_sem_progresso(&mut conn, dir.path());
+        assert_eq!((r.novos, r.copias, r.duplicados.len()), (1, 1, 1));
+        assert_eq!(
+            calcular_hash(&dir.path().join("a.pdf")).unwrap(),
+            calcular_hash(&dir.path().join("a - Copia.pdf")).unwrap()
+        );
     }
 
     #[test]

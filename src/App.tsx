@@ -17,6 +17,7 @@ type GrupoDuplicado = { hash: string; caminhos: string[] };
 type Resumo = {
   pasta: string;
   novos: number;
+  copias: number;
   movidos: number;
   editados: number;
   inalterados: number;
@@ -50,7 +51,9 @@ function plural(n: number, singular: string, varios: string): string {
 /** Frase curta com o que mudou, ou null se nada mudou. */
 function descreverMudancas(r: Resumo): string | null {
   const partes = [
-    r.novos && plural(r.novos, "novo", "novos"),
+    r.novos - r.copias && plural(r.novos - r.copias, "novo", "novos"),
+    r.copias &&
+      plural(r.copias, "cópia de documento já catalogado", "cópias de documentos já catalogados"),
     r.movidos && plural(r.movidos, "movido", "movidos"),
     r.editados && plural(r.editados, "editado", "editados"),
     r.ausentes && plural(r.ausentes, "ausente", "ausentes"),
@@ -254,7 +257,8 @@ function App() {
             <h2>Resultado da varredura</h2>
             <table className="resumo">
               <tbody>
-                <tr><td>Novos no catálogo</td><td>{resumo.novos}</td></tr>
+                <tr><td>Novos no catálogo</td><td>{resumo.novos - resumo.copias}</td></tr>
+                <tr><td>Cópias de documentos já catalogados</td><td>{resumo.copias}</td></tr>
                 <tr><td>Movidos (reencontrados pelo hash)</td><td>{resumo.movidos}</td></tr>
                 <tr><td>Editados</td><td>{resumo.editados}</td></tr>
                 <tr><td>Sem alteração</td><td>{resumo.inalterados}</td></tr>
