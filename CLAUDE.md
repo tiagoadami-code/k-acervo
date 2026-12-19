@@ -239,6 +239,7 @@ Cada fase só começa quando a anterior está em uso real. **Comece pela Fase 1 
 - Validade de alerta de cada tipo de documento do esquema Clientes PJ (ex.: cartão CNPJ).
 - Padrão de nome do acervo Clientes PF / IRPF.
 - Se e como o app se integra ao KontaGED (mesmos códigos de cliente e estrutura de pastas).
+- Assinatura digital do instalador (Azure Trusted Signing ou certificado de certificadora). Sem ela, o Controle Inteligente de Aplicativos do Windows 11 bloqueia a instalação; em 19/12/2026 o dono desativou essa proteção no próprio computador para testar.
 
 ## 10. Notas para o desenvolvimento
 
