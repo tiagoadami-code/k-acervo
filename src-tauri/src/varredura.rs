@@ -60,6 +60,9 @@ pub struct Resumo {
     pub somente_nuvem: u64,
     pub erros: Vec<ErroArquivo>,
     pub duplicados: Vec<GrupoDuplicado>,
+    /// Documentos que entraram ou mudaram de caminho (a ficha deles precisa ser refeita).
+    #[serde(skip)]
+    pub alterados: Vec<i64>,
 }
 
 /// Arquivo encontrado num caminho que ainda não está no catálogo.
@@ -292,6 +295,7 @@ pub fn varrer_varias(
                     .map_err(erro_bd)?;
                     reaproveitados.insert(id);
                     t.resumo.movidos += 1;
+                    t.resumo.alterados.push(id);
                 }
                 None => {
                     let ja_existe: bool = tx
@@ -310,6 +314,7 @@ pub fn varrer_varias(
                     )
                     .map_err(erro_bd)?;
                     t.resumo.novos += 1;
+                    t.resumo.alterados.push(tx.last_insert_rowid());
                     if ja_existe {
                         t.resumo.copias += 1;
                     }
@@ -417,6 +422,7 @@ fn reduzir_escopos(raiz: &Path, partes: &[PathBuf]) -> Vec<PathBuf> {
 pub fn deve_ignorar(nome: &str) -> bool {
     let minusculo = nome.to_lowercase();
     NOMES_IGNORADOS.contains(&minusculo.as_str())
+        || minusculo == crate::esquema::ARQUIVO_ESQUEMA // configuração do acervo, não documento
         || minusculo.starts_with("~$") // arquivo temporário do Office aberto
 }
 

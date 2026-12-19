@@ -1,0 +1,557 @@
+# Esquema do acervo Clientes PJ — K-Acervo
+#
+# Baseado na "Norma interna — Estrutura de pastas e nomes de arquivos dos clientes", v1.9.
+# Este arquivo fica na pasta raiz do acervo (ex.: ...\CLIENTES\PESSOA JURIDICA) e pode ser
+# editado à mão. Linhas começadas por # são comentários. Caminhos de pasta são relativos à
+# pasta do dossiê e usam:
+#   {AAAA}     uma pasta de ano (ex.: 2026)
+#   {AAAA-MM}  uma pasta de mês (ex.: 2026-11)
+#   {*}        qualquer nome de pasta (ex.: BANCO - CONTA, NOME - CPF final)
+#   **         qualquer quantidade de pastas
+
+[acervo]
+codigo = "clientes_pj"
+nome = "Clientes PJ"
+versao_esquema = 1
+descricao = "Clientes da contabilidade (Norma interna de pastas e nomes, v1.9)"
+
+[dossie]
+nome = "Cliente"
+padrao_pasta = "{codigo} - {nome}"   # ex.: 0123 - EMPRESA EXEMPLO
+digitos_codigo = 4                   # código do cliente no Calima
+especiais = "##"                     # ##00_MODELOS, ##01_ENTRADA_GERAL...: fora do painel
+
+[modelo_pastas]                      # árvore de "0000 - MODELO CLIENTE" (criada na Fase 2)
+pastas = [
+  '00_PERMANENTE\01_CADASTRO',
+  '00_PERMANENTE\02_SOCIETARIO',
+  '00_PERMANENTE\03_SOCIOS',
+  '00_PERMANENTE\04_CONTRATOS',
+  '00_PERMANENTE\05_ALVARAS-LICENCAS',
+  '10_CONTABIL',
+  '20_FISCAL',
+  '30_DP_FOLHA\Colaboradores',
+  '40_BANCOS',
+  '60_FISCO_CERTIDOES',
+  '80_ATENDIMENTO',
+  '_LEGADO',
+]
+
+# ============================== Facetas ==============================
+# tipo: lista | hierarquica | data | periodo | texto | numero | cadastro
+# "Dossiê" e "Tipo de documento" são facetas próprias do motor e não precisam ser declaradas.
+
+[[faceta]]
+codigo = "natureza"
+nome = "Natureza"
+tipo = "lista"
+valores = ["Permanente", "Periódico"]
+
+[[faceta]]
+codigo = "competencia"
+nome = "Competência"
+tipo = "periodo"
+descricao = "Mês (AAAA-MM) ou ano-calendário (AAAA) a que o documento se refere"
+
+[[faceta]]
+codigo = "data"
+nome = "Data"
+tipo = "data"
+descricao = "Data do documento (em 00_PERMANENTE, certidões e atendimento)"
+
+[[faceta]]
+codigo = "tipo_arquivo"
+nome = "Tipo do arquivo"
+tipo = "lista"
+valores = ["RECEB", "TRAB", "APUR", "GUIA", "DECL", "RECIBO"]
+descricao = "RECEB recebido do cliente · TRAB trabalho · APUR apuração · GUIA recolhimento · DECL declaração/arquivo-fonte · RECIBO protocolo aceito"
+
+[[faceta]]
+codigo = "detalhe"
+nome = "Detalhe"
+tipo = "texto"
+descricao = "Conta, banco, colaborador ou estabelecimento (ex.: ITAU-56789)"
+
+[[faceta]]
+codigo = "versao"
+nome = "Versão"
+tipo = "numero"
+descricao = "Retificadora ou nova versão (_v2, _v3...)"
+
+[[faceta]]
+codigo = "validade"
+nome = "Validade"
+tipo = "data"
+
+[[faceta]]
+codigo = "orgao"
+nome = "Órgão"
+tipo = "cadastro"
+novos_valores = true
+
+# A definir na tela de cadastro (Passo 4b):
+[[faceta]]
+codigo = "especie"
+nome = "Espécie"
+tipo = "lista"
+novos_valores = true
+
+[[faceta]]
+codigo = "grupo"
+nome = "Grupo"
+tipo = "lista"
+novos_valores = true
+
+# ============================== Regras de nome ==============================
+# {referencia} é a data que vale do tipo de documento (competência ou data).
+# Trechos entre [ ] são opcionais. Testadas na ordem: vale a primeira que servir.
+
+[[regra_nome]]
+nome = "Certificado digital A1"
+quando = { tipo_documento = "CERTIFICADO-A1" }
+padrao = "{dossie}_CERTIFICADO-A1_VAL-{validade:AAAA-MM}"   # 0123_CERTIFICADO-A1_VAL-2027-05.pfx
+
+[[regra_nome]]
+nome = "Mensal ou com data"
+padrao = "{referencia:AAAA-MM}_{dossie}_{tipo_documento}_{tipo_arquivo}[_{detalhe}][_v{versao}]"   # 2026-11_0123_DAS_GUIA.pdf
+
+[[regra_nome]]
+nome = "Anual"
+padrao = "{referencia:AAAA}_{dossie}_{tipo_documento}_{tipo_arquivo}[_{detalhe}][_v{versao}]"      # 2026_0123_ECD_RECIBO.pdf
+
+# ============================== Exceções ==============================
+# Arquivos nestas pastas não são avaliados pela regra de nome.
+
+[[excecao]]
+pasta = '_LEGADO\**'
+motivo = "Legado (2025 para trás): fica intocado, sem renomear"
+
+[[excecao]]
+pasta = '**\NFE'
+extensoes = ["xml"]
+motivo = "XML de nota fiscal mantém o nome original (chave de acesso)"
+
+[[excecao]]
+pasta = '**\NFSE-EMITIDA'
+extensoes = ["xml"]
+motivo = "XML de nota fiscal mantém o nome original (chave de acesso)"
+
+[[excecao]]
+pasta = '**\NFSE-TOMADA'
+extensoes = ["xml"]
+motivo = "XML de nota fiscal mantém o nome original (chave de acesso)"
+
+# ============================== Tipos de documento ==============================
+# Cada código tem um destino (pasta). data_que_vale: "competencia" (padrão) ou "data".
+# reconhecer: textos que identificam o documento (usados na Fase 2).
+# validade: em aberto — definir com o dono do projeto.
+
+# ---------- 00_PERMANENTE\01_CADASTRO ----------
+[[tipo_documento]]
+codigo = "CNPJ"
+nome = "Cartão CNPJ, inscrições estadual e municipal"
+pasta = '00_PERMANENTE\01_CADASTRO'
+data_que_vale = "data"
+fixos = { natureza = "Permanente" }
+reconhecer = ["Comprovante de Inscrição e de Situação Cadastral"]
+validade = ""
+
+[[tipo_documento]]
+codigo = "ENQUADRAMENTO"
+nome = "Opção/exclusão do Simples, estudos de CNAE e de regime"
+pasta = '00_PERMANENTE\01_CADASTRO'
+data_que_vale = "data"
+fixos = { natureza = "Permanente" }
+
+[[tipo_documento]]
+codigo = "ESOCIAL"
+nome = "eSocial (tabela no cadastro; periódicos na folha)"
+
+  [[tipo_documento.destino]]
+  pasta = '00_PERMANENTE\01_CADASTRO'
+  fixos = { natureza = "Permanente" }   # eventos de tabela S-1000 a S-1080
+
+  [[tipo_documento.destino]]
+  pasta = '30_DP_FOLHA\{AAAA}\{AAAA-MM}'
+  fixos = { natureza = "Periódico" }    # eventos periódicos de folha
+
+# ---------- 00_PERMANENTE\02_SOCIETARIO ----------
+[[tipo_documento]]
+codigo = "CONTRATO-SOCIAL"
+nome = "Contrato social e consolidações"
+pasta = '00_PERMANENTE\02_SOCIETARIO'
+data_que_vale = "data"
+fixos = { natureza = "Permanente" }
+reconhecer = ["Contrato Social"]
+
+[[tipo_documento]]
+codigo = "ALTERACAO"
+nome = "Alterações e documentos do processo na Junta"
+pasta = '00_PERMANENTE\02_SOCIETARIO'
+data_que_vale = "data"
+fixos = { natureza = "Permanente" }
+reconhecer = ["Alteração Contratual"]
+
+[[tipo_documento]]
+codigo = "ATA"
+nome = "Ata"
+pasta = '00_PERMANENTE\02_SOCIETARIO'
+data_que_vale = "data"
+fixos = { natureza = "Permanente" }
+
+# ---------- 00_PERMANENTE\03_SOCIOS e 04_CONTRATOS ----------
+[[tipo_documento]]
+codigo = "DOC-SOCIO"
+nome = "Documentos pessoais dos sócios"
+pasta = '00_PERMANENTE\03_SOCIOS'
+data_que_vale = "data"
+fixos = { natureza = "Permanente" }
+
+[[tipo_documento]]
+codigo = "CONTRATO"
+nome = "Demais contratos e termos ligados a eles"
+pasta = '00_PERMANENTE\04_CONTRATOS'
+data_que_vale = "data"
+fixos = { natureza = "Permanente" }
+
+[[tipo_documento]]
+codigo = "HONORARIOS"
+nome = "Contrato de honorários"
+pasta = '00_PERMANENTE\04_CONTRATOS'
+data_que_vale = "data"
+fixos = { natureza = "Permanente" }
+
+# ---------- 00_PERMANENTE\05_ALVARAS-LICENCAS ----------
+[[tipo_documento]]
+codigo = "ALVARA"
+nome = "Alvarás, licenças, AVCB, vigilância"
+pasta = '00_PERMANENTE\05_ALVARAS-LICENCAS'
+data_que_vale = "data"
+fixos = { natureza = "Permanente" }
+reconhecer = ["Alvará"]
+validade = "lida_no_documento"
+
+# ---------- 10_CONTABIL ----------
+[[tipo_documento]]
+codigo = "PLANO-CONTAS"
+nome = "Plano de contas"
+pasta = '10_CONTABIL'
+data_que_vale = "data"
+fixos = { natureza = "Permanente" }
+
+[[tipo_documento]]
+codigo = "BALANCETE"
+nome = "Balancete"
+pasta = '10_CONTABIL\{AAAA}'
+fixos = { natureza = "Periódico" }
+
+[[tipo_documento]]
+codigo = "RAZAO"
+nome = "Razão"
+pasta = '10_CONTABIL\{AAAA}'
+fixos = { natureza = "Periódico" }
+
+[[tipo_documento]]
+codigo = "DIARIO"
+nome = "Diário"
+pasta = '10_CONTABIL\{AAAA}'
+fixos = { natureza = "Periódico" }
+
+[[tipo_documento]]
+codigo = "BALANCO"
+nome = "Balanço patrimonial"
+pasta = '10_CONTABIL\{AAAA}'
+fixos = { natureza = "Periódico" }
+
+[[tipo_documento]]
+codigo = "DRE"
+nome = "Demonstração do resultado"
+pasta = '10_CONTABIL\{AAAA}'
+fixos = { natureza = "Periódico" }
+
+[[tipo_documento]]
+codigo = "ECD"
+nome = "ECD"
+pasta = '10_CONTABIL\{AAAA}'
+fixos = { natureza = "Periódico" }
+
+[[tipo_documento]]
+codigo = "ECF"
+nome = "ECF"
+pasta = '10_CONTABIL\{AAAA}'
+fixos = { natureza = "Periódico" }
+
+[[tipo_documento]]
+codigo = "CONCILIACAO"
+nome = "Conciliação"
+pasta = '10_CONTABIL\{AAAA}'
+fixos = { natureza = "Periódico" }
+
+[[tipo_documento]]
+codigo = "LANCAMENTOS"
+nome = "Lançamentos (inclui planilha para importação no Calima)"
+pasta = '10_CONTABIL\{AAAA}'
+fixos = { natureza = "Periódico" }
+
+[[tipo_documento]]
+codigo = "RESPONSABILIDADE"
+nome = "Carta de responsabilidade da administração"
+pasta = '10_CONTABIL\{AAAA}'
+fixos = { natureza = "Periódico" }
+
+# ---------- 20_FISCAL\AAAA\AAAA-MM ----------
+[[tipo_documento]]
+codigo = "NFE"
+nome = "Nota fiscal eletrônica"
+pasta = '20_FISCAL\{AAAA}\{AAAA-MM}'
+fixos = { natureza = "Periódico" }
+
+[[tipo_documento]]
+codigo = "NFSE"
+nome = "Nota fiscal de serviço eletrônica"
+pasta = '20_FISCAL\{AAAA}\{AAAA-MM}'
+fixos = { natureza = "Periódico" }
+
+[[tipo_documento]]
+codigo = "PGDAS"
+nome = "PGDAS-D"
+pasta = '20_FISCAL\{AAAA}\{AAAA-MM}'
+fixos = { natureza = "Periódico" }
+
+[[tipo_documento]]
+codigo = "DAS"
+nome = "Guia do Simples Nacional"
+pasta = '20_FISCAL\{AAAA}\{AAAA-MM}'
+fixos = { natureza = "Periódico" }
+reconhecer = ["Documento de Arrecadação do Simples Nacional"]
+validade = "vencimento_lido"
+
+[[tipo_documento]]
+codigo = "DARF-PREV"
+nome = "DARF previdenciário avulso (fora da DCTFWeb)"
+pasta = '20_FISCAL\{AAAA}\{AAAA-MM}'
+fixos = { natureza = "Periódico" }
+
+[[tipo_documento]]
+codigo = "DARF-PIS"
+nome = "DARF PIS avulso"
+pasta = '20_FISCAL\{AAAA}\{AAAA-MM}'
+fixos = { natureza = "Periódico" }
+
+[[tipo_documento]]
+codigo = "DARF-COFINS"
+nome = "DARF COFINS avulso"
+pasta = '20_FISCAL\{AAAA}\{AAAA-MM}'
+fixos = { natureza = "Periódico" }
+
+[[tipo_documento]]
+codigo = "DARF-IRPJ"
+nome = "DARF IRPJ avulso"
+pasta = '20_FISCAL\{AAAA}\{AAAA-MM}'
+fixos = { natureza = "Periódico" }
+
+[[tipo_documento]]
+codigo = "DARF-CSLL"
+nome = "DARF CSLL avulso"
+pasta = '20_FISCAL\{AAAA}\{AAAA-MM}'
+fixos = { natureza = "Periódico" }
+
+[[tipo_documento]]
+codigo = "DARF-IRRF"
+nome = "DARF IRRF avulso"
+pasta = '20_FISCAL\{AAAA}\{AAAA-MM}'
+fixos = { natureza = "Periódico" }
+
+[[tipo_documento]]
+codigo = "ISS"
+nome = "ISS e declaração municipal"
+pasta = '20_FISCAL\{AAAA}\{AAAA-MM}'
+fixos = { natureza = "Periódico" }
+
+[[tipo_documento]]
+codigo = "ICMS"
+nome = "ICMS (guia, ST, DIFAL)"
+pasta = '20_FISCAL\{AAAA}\{AAAA-MM}'
+fixos = { natureza = "Periódico" }
+
+[[tipo_documento]]
+codigo = "DESTDA"
+nome = "DeSTDA"
+pasta = '20_FISCAL\{AAAA}\{AAAA-MM}'
+fixos = { natureza = "Periódico" }
+
+[[tipo_documento]]
+codigo = "DCTFWEB"
+nome = "DCTFWeb e DARF gerado por ela"
+pasta = '20_FISCAL\{AAAA}\{AAAA-MM}'
+fixos = { natureza = "Periódico" }
+
+[[tipo_documento]]
+codigo = "EFD-CONTRIB"
+nome = "EFD-Contribuições"
+pasta = '20_FISCAL\{AAAA}\{AAAA-MM}'
+fixos = { natureza = "Periódico" }
+
+[[tipo_documento]]
+codigo = "EFD-ICMS"
+nome = "EFD ICMS/IPI"
+pasta = '20_FISCAL\{AAAA}\{AAAA-MM}'
+fixos = { natureza = "Periódico" }
+
+[[tipo_documento]]
+codigo = "REINF"
+nome = "EFD-Reinf"
+pasta = '20_FISCAL\{AAAA}\{AAAA-MM}'
+fixos = { natureza = "Periódico" }
+
+[[tipo_documento]]
+codigo = "PERDCOMP"
+nome = "PER/DCOMP"
+pasta = '20_FISCAL\{AAAA}\{AAAA-MM}'
+fixos = { natureza = "Periódico" }
+
+# ---------- Parcelamentos: guia em 20_FISCAL; demais em 60_FISCO_CERTIDOES ----------
+[[tipo_documento]]
+codigo = "PARCEL-RFB"
+nome = "Parcelamento RFB"
+fixos = { natureza = "Periódico" }
+
+  [[tipo_documento.destino]]
+  pasta = '20_FISCAL\{AAAA}\{AAAA-MM}'
+  quando = { tipo_arquivo = "GUIA" }
+
+  [[tipo_documento.destino]]
+  pasta = '60_FISCO_CERTIDOES'
+
+[[tipo_documento]]
+codigo = "PARCEL-PGFN"
+nome = "Parcelamento PGFN"
+fixos = { natureza = "Periódico" }
+
+  [[tipo_documento.destino]]
+  pasta = '20_FISCAL\{AAAA}\{AAAA-MM}'
+  quando = { tipo_arquivo = "GUIA" }
+
+  [[tipo_documento.destino]]
+  pasta = '60_FISCO_CERTIDOES'
+
+[[tipo_documento]]
+codigo = "PARCEL-MUN"
+nome = "Parcelamento municipal"
+fixos = { natureza = "Periódico" }
+
+  [[tipo_documento.destino]]
+  pasta = '20_FISCAL\{AAAA}\{AAAA-MM}'
+  quando = { tipo_arquivo = "GUIA" }
+
+  [[tipo_documento.destino]]
+  pasta = '60_FISCO_CERTIDOES'
+
+# ---------- 20_FISCAL\AAAA ----------
+[[tipo_documento]]
+codigo = "DEFIS"
+nome = "DEFIS"
+pasta = '20_FISCAL\{AAAA}'
+fixos = { natureza = "Periódico" }
+
+[[tipo_documento]]
+codigo = "DIMOB"
+nome = "DIMOB"
+pasta = '20_FISCAL\{AAAA}'
+fixos = { natureza = "Periódico" }
+
+# ---------- 30_DP_FOLHA ----------
+[[tipo_documento]]
+codigo = "FGTS"
+nome = "FGTS Digital – GFD"
+pasta = '30_DP_FOLHA\{AAAA}\{AAAA-MM}'
+fixos = { natureza = "Periódico" }
+
+[[tipo_documento]]
+codigo = "FOLHA"
+nome = "Folha de pagamento"
+pasta = '30_DP_FOLHA\{AAAA}\{AAAA-MM}'
+fixos = { natureza = "Periódico" }
+
+[[tipo_documento]]
+codigo = "PROLABORE"
+nome = "Pró-labore"
+pasta = '30_DP_FOLHA\{AAAA}\{AAAA-MM}'
+fixos = { natureza = "Periódico" }
+
+[[tipo_documento]]
+codigo = "HOLERITE"
+nome = "Holerite"
+pasta = '30_DP_FOLHA\{AAAA}\{AAAA-MM}'
+fixos = { natureza = "Periódico" }
+
+[[tipo_documento]]
+codigo = "ADMISSAO"
+nome = "Admissão"
+pasta = '30_DP_FOLHA\Colaboradores\{*}'
+fixos = { natureza = "Periódico" }
+
+[[tipo_documento]]
+codigo = "FERIAS"
+nome = "Férias"
+pasta = '30_DP_FOLHA\Colaboradores\{*}'
+fixos = { natureza = "Periódico" }
+
+[[tipo_documento]]
+codigo = "RESCISAO"
+nome = "Rescisão"
+pasta = '30_DP_FOLHA\Colaboradores\{*}'
+fixos = { natureza = "Periódico" }
+
+# ---------- 40_BANCOS ----------
+[[tipo_documento]]
+codigo = "EXTRATO"
+nome = "Extrato bancário (OFX, PDF, CSV)"
+pasta = '40_BANCOS\{*}\{AAAA}'
+fixos = { natureza = "Periódico" }
+
+[[tipo_documento]]
+codigo = "FATURA"
+nome = "Fatura de cartão"
+pasta = '40_BANCOS\{*}\{AAAA}'
+fixos = { natureza = "Periódico" }
+
+# ---------- 60_FISCO_CERTIDOES ----------
+[[tipo_documento]]
+codigo = "CERTIDAO"
+nome = "Certidão de regularidade (CND, CPEN, FGTS, trabalhista)"
+pasta = '60_FISCO_CERTIDOES'
+data_que_vale = "data"
+fixos = { natureza = "Periódico" }
+reconhecer = ["Certidão Negativa de Débitos Relativos aos Tributos Federais"]
+validade = "lida_no_documento"
+
+[[tipo_documento]]
+codigo = "INTIMACAO"
+nome = "Intimação, pendência, fiscalização"
+pasta = '60_FISCO_CERTIDOES'
+data_que_vale = "data"
+fixos = { natureza = "Periódico" }
+
+# ---------- 80_ATENDIMENTO ----------
+[[tipo_documento]]
+codigo = "RELATORIO"
+nome = "Relatórios gerenciais, pareceres"
+pasta = '80_ATENDIMENTO'
+data_que_vale = "data"
+fixos = { natureza = "Periódico" }
+
+[[tipo_documento]]
+codigo = "EMAIL"
+nome = "E-mail relevante salvo em PDF"
+pasta = '80_ATENDIMENTO'
+data_que_vale = "data"
+fixos = { natureza = "Periódico" }
+
+# ---------- ##02_RESTRITO (fora dos dossiês) ----------
+[[tipo_documento]]
+codigo = "CERTIFICADO-A1"
+nome = "Certificado digital A1 (.pfx)"
+pasta = '##02_RESTRITO'
+data_que_vale = "validade"
+fixos = { natureza = "Permanente" }

@@ -115,23 +115,18 @@ O app é um motor genérico: o código não contém regras de contabilidade. Tud
 | Vínculo com cadastro | Aponta para um registro | Cliente 0002; Órgão RFB |
 | Vínculo entre documentos | Liga um documento a outro | IN regulamenta LC; recibo da DCTFWeb |
 
-### Esquema Clientes PJ — tipos de documento iniciais
+### Esquema Clientes PJ
 
-| Código | Tipo | Pasta de destino | Reconhecimento (texto no documento) | Data que vale | Validade / alerta |
-| --- | --- | --- | --- | --- | --- |
-| CNPJ | Cartão CNPJ | 00_PERMANENTE\01_CADASTRO | "Comprovante de Inscrição e de Situação Cadastral" | Emissão | A definir |
-| CONTRATO | Contrato social / alteração | 00_PERMANENTE\02_SOCIETARIO | "Contrato Social", "Alteração Contratual" | Registro na Junta | Sem validade |
-| ALVARA | Alvará de funcionamento | 00_PERMANENTE\05_ALVARAS-LICENCAS | "Alvará" + prefeitura | Emissão | Lida no documento |
-| CND-FED | Certidão federal | 60_FISCO_CERTIDOES | "Certidão Negativa de Débitos Relativos aos Tributos Federais" | Emissão | Lida no documento |
-| DAS | Guia do Simples Nacional | 20_FISCAL | "Documento de Arrecadação do Simples Nacional" | Período de apuração | Vencimento lido |
-| DCTFWEB-REC | Recibo de entrega da DCTFWeb | 20_FISCAL | Recibo DCTFWeb | Competência | — |
+A fonte oficial é a **Norma interna — Estrutura de pastas e nomes de arquivos dos clientes** (T. Adami, v1.9, 10/12/2026), mantida pelo dono em `##00_MODELOS`. O esquema `src-tauri/esquemas/clientes_pj.toml` a reproduz; quando a norma mudar, o esquema muda junto. Em caso de conflito com versões antigas desta especificação, vale a norma.
 
-O dossiê do cliente é identificado pelo CNPJ encontrado no texto, cruzado com o cadastro de clientes do acervo. Os dossiês seguem o padrão `NNNN - NOME` (ex.: `0002 - XANZILIO`). Dossiês especiais começam com `##` (ex.: `##00_MODELOS`, `##01_ENTRADA_GERAL`, `##99_INATIVOS`) e ficam fora do painel.
+Resumo da norma:
 
-**Regras de nome (Clientes PJ):**
-
-- Natureza permanente: `AAAAMMDD-Código-Tipo.pdf` → `20261215-0002-CNPJ.pdf`
-- Natureza periódica: `AAAAMM-Código-Tipo.pdf` → `202612-0002-DCTFWEB-RECIBO.pdf`
+- Pasta raiz do acervo: `PESSOA JURIDICA`. Dossiês `CODIGO - NOME CURTO` (código do Calima, 4 dígitos). Dossiês especiais começam com `##` (`##00_MODELOS`, `##01_ENTRADA_GERAL`, `##02_RESTRITO`, `##99_INATIVOS`) e ficam fora do painel. Pastas sem código (clientes fora da contabilidade) não seguem a árvore.
+- Árvore do dossiê: `00_PERMANENTE\01_CADASTRO…05_ALVARAS-LICENCAS`, `10_CONTABIL\AAAA`, `20_FISCAL\AAAA\AAAA-MM`, `30_DP_FOLHA\AAAA\AAAA-MM` e `Colaboradores\NOME - CPF final`, `40_BANCOS\BANCO - CONTA\AAAA`, `60_FISCO_CERTIDOES`, `80_ATENDIMENTO`, `_LEGADO` (intocado).
+- Regra de nome: `AAAA-MM_CODIGO_DOCUMENTO_TIPO[_DETALHE][_vN].ext` (anuais: `AAAA_CODIGO_…`). Ex.: `2026-11_0123_DAS_GUIA.pdf`, `2026_0123_ECD_RECIBO.pdf`. Certificado A1: `0123_CERTIFICADO-A1_VAL-AAAA-MM.pfx`.
+- DOCUMENTO (o **tipo de documento** do K-Acervo) é uma lista fechada, e cada código tem um destino. Os parcelamentos dependem do TIPO: GUIA vai para 20_FISCAL; os demais, para 60_FISCO_CERTIDOES.
+- TIPO (faceta **Tipo do arquivo**): RECEB, TRAB, APUR, GUIA, DECL, RECIBO.
+- Exceções à regra de nome: `_LEGADO`, XML de nota fiscal (subpastas `NFE`, `NFSE-EMITIDA`, `NFSE-TOMADA`), dossiês `##`.
 
 ### Esquema Biblioteca técnica
 
@@ -227,6 +222,11 @@ Cada fase só começa quando a anterior está em uso real. **Comece pela Fase 1 
 
 | Tema | Decisão | Motivo |
 | --- | --- | --- |
+| Local do arquivo de esquema | Na pasta raiz do acervo: `k-acervo.esquema.toml` (o catálogo e o vigia o ignoram como documento) | As regras viajam com os arquivos e sincronizam pelo OneDrive/Drive |
+| Esquema Clientes PJ | Segue a Norma interna de pastas e nomes v1.9 | É o padrão em uso no escritório |
+| Facetas "espécie" e "grupo" de Clientes PJ | Valores definidos pelo dono numa tela de cadastro (Passo 4b) | O dono prefere definir pelo app |
+| Biblioteca: faceta "Título / assunto" | Incluída | Necessária para a regra de nome |
+| Ficha na Fase 1 | Preenchida automaticamente pelo caminho e pelo nome (regra de nome lida ao contrário), mais edição manual; valores manuais nunca são sobrescritos | Sem classificação pelo conteúdo antes da Fase 2 |
 | Formato dos esquemas | TOML, um arquivo por acervo | Legível, editável à mão e aceita comentários |
 | Tecnologia das telas | React + TypeScript (com Vite) | Ecossistema amplo: listas longas, divisórias, pré-visualização de PDF |
 | Acesso ao catálogo | `rusqlite` (SQLite embutido, com FTS5) | Simples, sem servidor, busca de texto completo pronta |

@@ -10,7 +10,13 @@ type PastaVigiada = {
   total_documentos: number;
   situacao: "vigiando" | "erro" | "parada";
   erro: string | null;
+  acervo: string | null;
+  erro_esquema: string | null;
+  situacoes: Record<string, number>;
 };
+type ModeloEsquema = { codigo: string; nome: string };
+type Rotulos = { acervo: string; facetas: Record<string, string>; tipos: Record<string, string> };
+type ValorFicha = { faceta: string; valor: string; origem: string };
 type Progresso = { analisados: number; caminho_atual: string };
 type ErroArquivo = { caminho: string; mensagem: string };
 type GrupoDuplicado = { hash: string; caminhos: string[] };
@@ -27,9 +33,31 @@ type Resumo = {
   erros: ErroArquivo[];
   duplicados: GrupoDuplicado[];
 };
-type Atualizacao = { pasta: string; resumo: Resumo | null; erro: string | null };
+type Atualizacao = {
+  pasta: string;
+  resumo: Resumo | null;
+  erro: string | null;
+  esquema_relido: boolean;
+};
 type Atividade = { hora: string; pasta: string; texto: string; erro: boolean };
-type Documento = { caminho: string; hash: string; tamanho: number; ausente: boolean };
+type Documento = {
+  caminho: string;
+  hash: string;
+  tamanho: number;
+  ausente: boolean;
+  situacao: string | null;
+  motivo: string | null;
+  ficha: ValorFicha[];
+};
+
+/** Situações perante o esquema, na ordem em que aparecem. */
+const SITUACOES: { codigo: string; nome: string; classe: string }[] = [
+  { codigo: "no_padrao", nome: "No padrão", classe: "ok" },
+  { codigo: "fora_do_padrao", nome: "Fora do padrão", classe: "falha" },
+  { codigo: "fora_do_lugar", nome: "Fora do lugar", classe: "alerta" },
+  { codigo: "excecao", nome: "Exceção", classe: "" },
+];
+const nomeSituacao = (c: string | null) => SITUACOES.find((s) => s.codigo === c);
 
 const LIMITE_LISTA = 500;
 const LIMITE_ATIVIDADES = 50;
@@ -73,10 +101,17 @@ function App() {
   const [documentos, setDocumentos] = useState<Documento[]>([]);
   const [atividades, setAtividades] = useState<Atividade[]>([]);
   const [erro, setErro] = useState<string | null>(null);
+  const [modelos, setModelos] = useState<ModeloEsquema[]>([]);
+  const [aplicandoEm, setAplicandoEm] = useState<string | null>(null);
+  const [modeloEscolhido, setModeloEscolhido] = useState("");
+  const [filtroSituacao, setFiltroSituacao] = useState<string>("");
+  const [rotulos, setRotulos] = useState<Rotulos | null>(null);
 
-  // A pasta selecionada também é lida dentro do aviso do vigia.
+  // A pasta e o filtro selecionados também são lidos dentro do aviso do vigia.
   const selecionadaRef = useRef<string | null>(null);
   selecionadaRef.current = selecionada;
+  const filtroRef = useRef("");
+  filtroRef.current = filtroSituacao;
 
   async function atualizarListas() {
     try {
@@ -87,19 +122,32 @@ function App() {
     }
   }
 
-  async function carregarDocumentos(pasta: string) {
-    setDocumentos(await invoke<Documento[]>("listar_documentos", { pasta, limite: LIMITE_LISTA }));
+  async function carregarDocumentos(pasta: string, situacao: string = filtroRef.current) {
+    setRotulos(await invoke<Rotulos | null>("rotulos_esquema", { pasta }));
+    setDocumentos(
+      await invoke<Documento[]>("listar_documentos", {
+        pasta,
+        situacao: situacao || null,
+        limite: LIMITE_LISTA,
+      }),
+    );
   }
 
   useEffect(() => {
     invoke<string>("versao_app").then(setVersao).catch(() => setVersao("?"));
+    invoke<ModeloEsquema[]>("modelos_esquema").then((m) => {
+      setModelos(m);
+      if (m.length) setModeloEscolhido(m[0].codigo);
+    });
     atualizarListas();
     const pararProgresso = listen<Progresso>("varredura-progresso", (ev) =>
       setProgresso(ev.payload),
     );
     const pararVigia = listen<Atualizacao>("catalogo-atualizado", (ev) => {
-      const { pasta, resumo: r, erro: falha } = ev.payload;
-      const texto = falha ?? (r && descreverMudancas(r));
+      const { pasta, resumo: r, erro: falha, esquema_relido } = ev.payload;
+      const texto =
+        falha ??
+        (esquema_relido ? "Esquema alterado: fichas refeitas" : r && descreverMudancas(r));
       if (texto) {
         const hora = new Date().toLocaleTimeString("pt-BR");
         setAtividades((lista) =>
@@ -157,10 +205,47 @@ function App() {
     atualizarListas();
   }
 
-  async function verDocumentos(pasta: string) {
+  async function verDocumentos(pasta: string, situacao = "") {
     setSelecionada(pasta);
+    setFiltroSituacao(situacao);
     setResumo(null);
-    await carregarDocumentos(pasta);
+    await carregarDocumentos(pasta, situacao);
+  }
+
+  async function criarEsquema(pasta: string) {
+    const modelo = modelos.find((m) => m.codigo === modeloEscolhido);
+    if (!modelo) return;
+    const confirmou = await ask(
+      `Criar o esquema "${modelo.nome}" nesta pasta?\n\n${pasta}\n\n` +
+        "Será criado o arquivo k-acervo.esquema.toml dentro dela. Nenhum documento é movido, " +
+        "renomeado ou alterado.",
+      { title: "K-Acervo", kind: "info", okLabel: "Criar esquema", cancelLabel: "Cancelar" },
+    );
+    if (!confirmou) return;
+    setErro(null);
+    try {
+      await invoke("aplicar_modelo_esquema", { pasta, modelo: modelo.codigo });
+      setAplicandoEm(null);
+      await verDocumentos(pasta);
+    } catch (e) {
+      setErro(String(e));
+    }
+    atualizarListas();
+  }
+
+  async function relerEsquema(pasta: string) {
+    setErro(null);
+    try {
+      await invoke("reler_esquema", { pasta });
+      if (selecionada === pasta) await carregarDocumentos(pasta);
+    } catch (e) {
+      setErro(String(e));
+    }
+    atualizarListas();
+  }
+
+  function rotuloFaceta(faceta: string): string {
+    return rotulos?.facetas[faceta] ?? faceta;
   }
 
   return (
@@ -189,12 +274,61 @@ function App() {
           ) : (
             <table className="pastas">
               <thead>
-                <tr><th>Pasta</th><th>Documentos</th><th>Situação</th><th></th></tr>
+                <tr><th>Pasta</th><th>Acervo</th><th>Documentos</th><th>Situação</th><th></th></tr>
               </thead>
               <tbody>
                 {pastas.map((p) => (
                   <tr key={p.caminho} className={p.caminho === selecionada ? "selecionada" : ""}>
                     <td className="caminho">{p.caminho}</td>
+                    <td>
+                      {p.acervo && (
+                        <>
+                          <strong>{p.acervo}</strong>
+                          <div className="contagens">
+                            {SITUACOES.filter((s) => p.situacoes[s.codigo]).map((s) => (
+                              <button
+                                key={s.codigo}
+                                className={`selo ${s.classe} clicavel`}
+                                title={`Ver só "${s.nome}"`}
+                                onClick={() => verDocumentos(p.caminho, s.codigo)}
+                              >
+                                {p.situacoes[s.codigo]} {s.nome.toLowerCase()}
+                              </button>
+                            ))}
+                          </div>
+                        </>
+                      )}
+                      {p.erro_esquema && (
+                        <div className="erro-esquema">
+                          <span className="selo falha" title={p.erro_esquema}>⚠ Esquema com erro</span>
+                          <pre>{p.erro_esquema}</pre>
+                          <button className="secundario" onClick={() => relerEsquema(p.caminho)}>
+                            Reler esquema
+                          </button>
+                        </div>
+                      )}
+                      {!p.acervo && !p.erro_esquema && aplicandoEm !== p.caminho && (
+                        <button className="secundario" onClick={() => setAplicandoEm(p.caminho)}>
+                          Aplicar esquema…
+                        </button>
+                      )}
+                      {aplicandoEm === p.caminho && (
+                        <div className="aplicar">
+                          <select
+                            value={modeloEscolhido}
+                            onChange={(e) => setModeloEscolhido(e.target.value)}
+                          >
+                            {modelos.map((m) => (
+                              <option key={m.codigo} value={m.codigo}>{m.nome}</option>
+                            ))}
+                          </select>
+                          <button onClick={() => criarEsquema(p.caminho)}>Criar</button>
+                          <button className="discreto" onClick={() => setAplicandoEm(null)}>
+                            Cancelar
+                          </button>
+                        </div>
+                      )}
+                    </td>
                     <td className="numero">{p.total_documentos}</td>
                     <td>
                       {p.situacao === "vigiando" && <span className="selo ok">● Vigiando</span>}
@@ -300,28 +434,82 @@ function App() {
 
         {selecionada && (
           <section className="cartao">
-            <h2>
-              Documentos em {selecionada}
-              {documentos.length === LIMITE_LISTA && ` (primeiros ${LIMITE_LISTA})`}
-            </h2>
+            <div className="titulo-linha">
+              <h2>
+                Documentos em {selecionada}
+                {documentos.length === LIMITE_LISTA && ` (primeiros ${LIMITE_LISTA})`}
+              </h2>
+              {rotulos && (
+                <select
+                  value={filtroSituacao}
+                  onChange={(e) => {
+                    setFiltroSituacao(e.target.value);
+                    carregarDocumentos(selecionada, e.target.value);
+                  }}
+                >
+                  <option value="">Todas as situações</option>
+                  {SITUACOES.map((s) => (
+                    <option key={s.codigo} value={s.codigo}>{s.nome}</option>
+                  ))}
+                </select>
+              )}
+            </div>
             {documentos.length === 0 ? (
-              <p className="vazio">Nenhum documento catalogado nesta pasta.</p>
+              <p className="vazio">Nenhum documento nesta lista.</p>
             ) : (
               <table className="documentos">
                 <thead>
-                  <tr><th>Caminho</th><th>Tamanho</th><th>Hash</th></tr>
+                  <tr>
+                    <th>Caminho</th>
+                    {rotulos && <th>Ficha</th>}
+                    {rotulos && <th>Situação</th>}
+                    <th>Tamanho</th>
+                  </tr>
                 </thead>
                 <tbody>
-                  {documentos.map((d) => (
-                    <tr key={d.caminho} className={d.ausente ? "ausente" : ""}>
-                      <td>
-                        {caminhoRelativo(d.caminho, selecionada)}
-                        {d.ausente && " (ausente)"}
-                      </td>
-                      <td className="numero">{formatarTamanho(d.tamanho)}</td>
-                      <td className="hash" title={d.hash}>{d.hash.slice(0, 12)}…</td>
-                    </tr>
-                  ))}
+                  {documentos.map((d) => {
+                    const sit = nomeSituacao(d.situacao);
+                    return (
+                      <tr key={d.caminho} className={d.ausente ? "ausente" : ""}>
+                        <td title={`Hash: ${d.hash}`}>
+                          {caminhoRelativo(d.caminho, selecionada)}
+                          {d.ausente && " (ausente)"}
+                        </td>
+                        {rotulos && (
+                          <td>
+                            <div className="ficha">
+                            {d.ficha
+                              .filter((v) => v.faceta !== "dossie")
+                              .map((v) => (
+                                <span
+                                  key={v.faceta + v.valor}
+                                  className="valor"
+                                  title={
+                                    v.faceta === "tipo_documento"
+                                      ? rotulos.tipos[v.valor] ?? ""
+                                      : rotuloFaceta(v.faceta)
+                                  }
+                                >
+                                  <small>{rotuloFaceta(v.faceta)}</small> {v.valor}
+                                </span>
+                              ))}
+                            </div>
+                          </td>
+                        )}
+                        {rotulos && (
+                          <td>
+                            {sit && (
+                              <span className={`selo ${sit.classe}`} title={d.motivo ?? ""}>
+                                {sit.nome}
+                              </span>
+                            )}
+                            {d.motivo && <div className="motivo">{d.motivo}</div>}
+                          </td>
+                        )}
+                        <td className="numero">{formatarTamanho(d.tamanho)}</td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             )}

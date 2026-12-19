@@ -1,6 +1,8 @@
-//! Núcleo do K-Acervo: liga as telas ao catálogo e à varredura de pastas.
+//! Núcleo do K-Acervo: liga as telas ao catálogo, à varredura, ao vigia e aos esquemas.
 
+mod acervo;
 mod catalogo;
+mod esquema;
 mod varredura;
 mod vigia;
 
@@ -16,6 +18,7 @@ struct Estado {
     conn: Arc<Mutex<Connection>>,
     arquivo: PathBuf,
     vigia: vigia::Vigia,
+    esquemas: Arc<acervo::Esquemas>,
 }
 
 #[derive(Serialize)]
@@ -25,6 +28,17 @@ struct PastaVigiada {
     /// "vigiando", "erro" ou "parada".
     situacao: &'static str,
     erro: Option<String>,
+    /// Nome do acervo, se a pasta tem esquema.
+    acervo: Option<String>,
+    erro_esquema: Option<String>,
+    /// Documentos por situação perante o esquema (no_padrao, fora_do_padrao...).
+    situacoes: std::collections::BTreeMap<String, i64>,
+}
+
+#[derive(Serialize)]
+struct ModeloEsquema {
+    codigo: &'static str,
+    nome: &'static str,
 }
 
 #[derive(Serialize)]
@@ -62,7 +76,24 @@ fn listar_pastas_vigiadas(estado: State<'_, Estado>) -> Result<Vec<PastaVigiada>
                 Some(Some(e)) => ("erro", Some(e)),
                 None => ("parada", None),
             };
-            Ok(PastaVigiada { caminho, total_documentos: total, situacao, erro })
+            let (acervo, erro_esquema) =
+                match estado.esquemas.obter(std::path::Path::new(&caminho)) {
+                    acervo::EstadoEsquema::Sem => (None, None),
+                    acervo::EstadoEsquema::Carregado(e) => (Some(e.nome().to_string()), None),
+                    acervo::EstadoEsquema::ComErro(e) => (None, Some(e)),
+                };
+            let situacoes =
+                catalogo::contagem_situacoes(&conn, &varredura::prefixo_da_pasta(&caminho))
+                    .map_err(|e| e.to_string())?;
+            Ok(PastaVigiada {
+                caminho,
+                total_documentos: total,
+                situacao,
+                erro,
+                acervo,
+                erro_esquema,
+                situacoes,
+            })
         })
         .collect()
 }
@@ -106,11 +137,13 @@ async fn adicionar_pasta(
 #[tauri::command]
 fn remover_pasta(estado: State<'_, Estado>, pasta: String) -> Result<(), String> {
     estado.vigia.parar(std::path::Path::new(&pasta));
+    estado.esquemas.esquecer(std::path::Path::new(&pasta));
     let conn = estado.conn.lock().map_err(|e| e.to_string())?;
     catalogo::remover_pasta_vigiada(&conn, &pasta).map_err(|e| e.to_string())
 }
 
 /// Varre a pasta em segundo plano, enviando o andamento à tela pelo evento "varredura-progresso".
+/// Depois, relê o esquema e refaz as fichas automáticas da pasta inteira.
 #[tauri::command]
 async fn varrer_pasta(
     app: tauri::AppHandle,
@@ -118,16 +151,21 @@ async fn varrer_pasta(
     pasta: String,
 ) -> Result<varredura::Resumo, String> {
     let conn = estado.conn.clone();
+    let esquemas = estado.esquemas.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let mut conn = conn.lock().map_err(|e| e.to_string())?;
         let mut ultimo_aviso = Instant::now() - Duration::from_secs(1);
-        varredura::varrer(&mut conn, std::path::Path::new(&pasta), |p| {
+        let raiz = std::path::Path::new(&pasta);
+        let resumo = varredura::varrer(&mut conn, raiz, |p| {
             // No máximo 5 avisos por segundo, para não sobrecarregar a tela.
             if ultimo_aviso.elapsed() >= Duration::from_millis(200) {
                 ultimo_aviso = Instant::now();
                 let _ = app.emit("varredura-progresso", p);
             }
-        })
+        })?;
+        let estado_esquema = esquemas.recarregar(std::path::Path::new(&resumo.pasta));
+        acervo::atualizar_fichas(&mut conn, std::path::Path::new(&resumo.pasta), &estado_esquema, None)?;
+        Ok(resumo)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -137,11 +175,56 @@ async fn varrer_pasta(
 fn listar_documentos(
     estado: State<'_, Estado>,
     pasta: String,
+    situacao: Option<String>,
     limite: i64,
 ) -> Result<Vec<catalogo::DocumentoListado>, String> {
     let conn = estado.conn.lock().map_err(|e| e.to_string())?;
     let prefixo = varredura::prefixo_da_pasta(&pasta);
-    catalogo::listar_documentos(&conn, &prefixo, limite).map_err(|e| e.to_string())
+    catalogo::listar_documentos(&conn, &prefixo, situacao.as_deref(), limite)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn modelos_esquema() -> Vec<ModeloEsquema> {
+    esquema::MODELOS.iter().map(|(codigo, nome, _)| ModeloEsquema { codigo, nome }).collect()
+}
+
+/// Cria o arquivo de esquema na pasta vigiada a partir de um modelo (a tela pede confirmação
+/// antes) e refaz as fichas. Nunca substitui um esquema existente.
+#[tauri::command]
+fn aplicar_modelo_esquema(
+    estado: State<'_, Estado>,
+    pasta: String,
+    modelo: String,
+) -> Result<(), String> {
+    let (_, _, texto) = esquema::MODELOS
+        .iter()
+        .find(|(c, _, _)| *c == modelo)
+        .ok_or("Modelo de esquema desconhecido")?;
+    let raiz = std::path::Path::new(&pasta);
+    acervo::criar_esquema(raiz, texto)?;
+    reler_esquema(estado, pasta)
+}
+
+/// Nomes das facetas e dos tipos de documento do esquema da pasta (para a tela).
+#[tauri::command]
+fn rotulos_esquema(estado: State<'_, Estado>, pasta: String) -> Option<esquema::Rotulos> {
+    match estado.esquemas.obter(std::path::Path::new(&pasta)) {
+        acervo::EstadoEsquema::Carregado(e) => Some(e.rotulos()),
+        _ => None,
+    }
+}
+
+/// Lê de novo o esquema da pasta e refaz as fichas automáticas.
+#[tauri::command]
+fn reler_esquema(estado: State<'_, Estado>, pasta: String) -> Result<(), String> {
+    let raiz = std::path::Path::new(&pasta);
+    let estado_esquema = estado.esquemas.recarregar(raiz);
+    if let acervo::EstadoEsquema::ComErro(e) = &estado_esquema {
+        return Err(e.clone());
+    }
+    let mut conn = estado.conn.lock().map_err(|e| e.to_string())?;
+    acervo::atualizar_fichas(&mut conn, raiz, &estado_esquema, None).map(|_| ())
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -156,8 +239,9 @@ pub fn run() {
             let arquivo = pasta_dados.join("catalogo.db");
             let conn = Arc::new(Mutex::new(catalogo::abrir(&arquivo)?));
 
+            let esquemas: Arc<acervo::Esquemas> = Arc::default();
             let app_vigia = app.handle().clone();
-            let vigia = vigia::Vigia::iniciar(conn.clone(), move |atualizacao| {
+            let vigia = vigia::Vigia::iniciar(conn.clone(), esquemas.clone(), move |atualizacao| {
                 let _ = app_vigia.emit("catalogo-atualizado", atualizacao);
             })?;
             // Ao abrir: vigiar cada pasta e varrê-la inteira, para captar o que mudou
@@ -169,7 +253,7 @@ pub fn run() {
                     vigia.varrer_completa(&caminho);
                 }
             }
-            app.manage(Estado { conn, arquivo, vigia });
+            app.manage(Estado { conn, arquivo, vigia, esquemas });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -179,7 +263,11 @@ pub fn run() {
             adicionar_pasta,
             remover_pasta,
             varrer_pasta,
-            listar_documentos
+            listar_documentos,
+            modelos_esquema,
+            aplicar_modelo_esquema,
+            reler_esquema,
+            rotulos_esquema
         ])
         .run(tauri::generate_context!())
         .expect("erro ao iniciar o K-Acervo");

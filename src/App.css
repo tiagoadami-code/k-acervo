@@ -243,3 +243,67 @@ button.discreto {
 .pastas td.caminho {
   display: table-cell;
 }
+
+.contagens {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  margin-top: 0.25rem;
+}
+
+button.selo {
+  border: none;
+  font: inherit;
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+
+.selo.alerta {
+  background: #fff4e0;
+  color: #9a5b00;
+}
+
+.aplicar {
+  display: flex;
+  gap: 0.35rem;
+  align-items: center;
+}
+
+select {
+  font: inherit;
+  padding: 0.3rem 0.4rem;
+  border-radius: 6px;
+  border: 1px solid #cbd2d9;
+  background: #fff;
+}
+
+.erro-esquema pre {
+  white-space: pre-wrap;
+  font-size: 0.75rem;
+  color: #b42318;
+  margin: 0.25rem 0;
+}
+
+.ficha {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+
+.valor {
+  font-size: 0.8rem;
+  background: #eef2f7;
+  border-radius: 4px;
+  padding: 0.05rem 0.35rem;
+  white-space: nowrap;
+}
+
+.valor small {
+  color: #7b8794;
+}
+
+.motivo {
+  font-size: 0.75rem;
+  color: #7b8794;
+  margin-top: 0.15rem;
+}

@@ -1,6 +1,6 @@
 [package]
 name = "k-acervo"
-version = "0.3.1"
+version = "0.4.0"
 description = "K-Acervo: catálogo, classificação e busca de documentos"
 authors = ["Tiago Adami"]
 edition = "2024"
@@ -24,6 +24,8 @@ sha2 = "0.11.3"
 walkdir = "3.1.1"
 tauri-plugin-dialog = "2"
 notify = "9.0.1"
+toml = "1.2.3"
+regex = "1.13.2"
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

@@ -7,6 +7,8 @@
 //! 3. Varre só as subpastas onde houve mudança, com a mesma reconciliação pelo hash da
 //!    varredura manual. Como a varredura só lê, nada nos arquivos é alterado.
 
+use crate::acervo::{self, EstadoEsquema, Esquemas};
+use crate::esquema::ARQUIVO_ESQUEMA;
 use crate::varredura::{self, Resumo};
 use notify::event::{AccessKind, EventKind, MetadataKind, ModifyKind};
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
@@ -27,6 +29,8 @@ pub struct Atualizacao {
     pub pasta: String,
     pub resumo: Option<Resumo>,
     pub erro: Option<String>,
+    /// O arquivo de esquema mudou e as fichas foram refeitas.
+    pub esquema_relido: bool,
 }
 
 enum Pedido {
@@ -40,6 +44,8 @@ enum Pedido {
 struct Pendencia {
     completa: bool,
     partes: HashSet<PathBuf>,
+    /// O arquivo de esquema mudou: reler e refazer todas as fichas.
+    esquema: bool,
 }
 
 pub struct Vigia {
@@ -53,6 +59,7 @@ impl Vigia {
     /// Inicia o vigia. `ao_atualizar` é chamado depois de cada atualização automática.
     pub fn iniciar(
         conn: Arc<Mutex<Connection>>,
+        esquemas: Arc<Esquemas>,
         ao_atualizar: impl Fn(Atualizacao) + Send + 'static,
     ) -> notify::Result<Self> {
         let (envio, recebimento) = mpsc::channel::<Pedido>();
@@ -80,13 +87,39 @@ impl Vigia {
                     // Pastas que deixaram de existir são avisadas à parte; as demais são
                     // varridas juntas, para reconhecer arquivos movidos de uma para outra.
                     let mut pedidos: Vec<(PathBuf, Vec<PathBuf>)> = Vec::new();
+                    // Pastas cujas fichas devem ser refeitas por inteiro (e se o esquema mudou).
+                    let mut refazer_tudo: HashMap<PathBuf, bool> = HashMap::new();
                     for (raiz, pendencia) in pendencias {
                         if !raiz.is_dir() {
                             ao_atualizar(Atualizacao {
                                 pasta: raiz.display().to_string(),
                                 resumo: None,
                                 erro: Some(format!("A pasta não existe: {}", raiz.display())),
+                                esquema_relido: false,
                             });
+                            continue;
+                        }
+                        if pendencia.completa || pendencia.esquema {
+                            refazer_tudo.insert(raiz.clone(), pendencia.esquema);
+                        }
+                        if !pendencia.completa && pendencia.partes.is_empty() {
+                            // Só o esquema mudou: não precisa varrer, só refazer as fichas.
+                            if pendencia.esquema {
+                                let estado = esquemas.recarregar(&raiz);
+                                let erro = match (&estado, conn.lock()) {
+                                    (EstadoEsquema::ComErro(e), _) => Some(e.clone()),
+                                    (_, Ok(mut c)) => {
+                                        acervo::atualizar_fichas(&mut c, &raiz, &estado, None).err()
+                                    }
+                                    (_, Err(e)) => Some(e.to_string()),
+                                };
+                                ao_atualizar(Atualizacao {
+                                    pasta: raiz.display().to_string(),
+                                    resumo: None,
+                                    erro,
+                                    esquema_relido: true,
+                                });
+                            }
                             continue;
                         }
                         let partes = if pendencia.completa {
@@ -100,7 +133,20 @@ impl Vigia {
                         continue;
                     }
                     let resultado = match conn.lock() {
-                        Ok(mut c) => varredura::varrer_varias(&mut c, &pedidos, |_| {}),
+                        Ok(mut c) => varredura::varrer_varias(&mut c, &pedidos, |_| {}).map(
+                            |resumos| {
+                                for r in &resumos {
+                                    let raiz = PathBuf::from(&r.pasta);
+                                    let (estado, ids) = match refazer_tudo.get(&raiz) {
+                                        Some(true) => (esquemas.recarregar(&raiz), None),
+                                        Some(false) => (esquemas.obter(&raiz), None),
+                                        None => (esquemas.obter(&raiz), Some(&r.alterados[..])),
+                                    };
+                                    let _ = acervo::atualizar_fichas(&mut c, &raiz, &estado, ids);
+                                }
+                                resumos
+                            },
+                        ),
                         Err(e) => Err(e.to_string()),
                     };
                     match resultado {
@@ -110,6 +156,7 @@ impl Vigia {
                                     pasta: r.pasta.clone(),
                                     resumo: Some(r),
                                     erro: None,
+                                    esquema_relido: false,
                                 });
                             }
                         }
@@ -119,6 +166,7 @@ impl Vigia {
                                     pasta: raiz.display().to_string(),
                                     resumo: None,
                                     erro: Some(e.clone()),
+                                    esquema_relido: false,
                                 });
                             }
                         }
@@ -197,6 +245,12 @@ fn acumular(
     }
     for caminho in &evento.paths {
         let nome = caminho.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+        if nome.eq_ignore_ascii_case(ARQUIVO_ESQUEMA) {
+            if let Some(raiz) = raizes.iter().find(|r| caminho.parent() == Some(r.as_path())) {
+                pendencias.entry((*raiz).clone()).or_default().esquema = true;
+            }
+            continue;
+        }
         if varredura::deve_ignorar(nome) {
             continue; // ex.: o FileCenter regravando o !fcinfo.ini
         }
@@ -232,7 +286,7 @@ mod testes {
         let limite = Instant::now() + Duration::from_secs(30);
         while Instant::now() < limite {
             if let Ok(a) = rx.recv_timeout(Duration::from_secs(1)) {
-                let r = a.resumo.expect("atualização com erro");
+                let Some(r) = a.resumo else { continue };
                 if condicao(&r) {
                     return r;
                 }
@@ -247,7 +301,7 @@ mod testes {
         let raiz = std::path::absolute(dir.path()).unwrap();
         let conn = Arc::new(Mutex::new(catalogo::abrir_em_memoria().unwrap()));
         let (tx, rx) = mpsc::channel();
-        let vigia = Vigia::iniciar(conn.clone(), move |a| {
+        let vigia = Vigia::iniciar(conn.clone(), Arc::default(), move |a| {
             let _ = tx.send(a);
         })
         .unwrap();

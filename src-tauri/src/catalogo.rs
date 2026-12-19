@@ -49,6 +49,20 @@ const MIGRACOES: &[&str] = &[
         adicionada_em TEXT NOT NULL DEFAULT (datetime('now'))
     );
     "#,
+    // 3 — ficha (valores das facetas) e situação de cada documento perante o esquema.
+    r#"
+    ALTER TABLE documento ADD COLUMN situacao TEXT;  -- no_padrao | fora_do_padrao | fora_do_lugar | excecao; NULL = sem esquema
+    ALTER TABLE documento ADD COLUMN motivo TEXT;
+
+    CREATE TABLE ficha (
+        documento_id INTEGER NOT NULL REFERENCES documento(id) ON DELETE CASCADE,
+        faceta       TEXT    NOT NULL,
+        valor        TEXT    NOT NULL,
+        origem       TEXT    NOT NULL,  -- automatica (do caminho e do nome) | manual
+        PRIMARY KEY (documento_id, faceta, valor)
+    );
+    CREATE INDEX ficha_faceta_valor ON ficha(faceta, valor);
+    "#,
 ];
 
 /// Abre (ou cria) o catálogo no arquivo indicado e aplica as migrações pendentes.
@@ -87,38 +101,84 @@ pub fn total_documentos(conn: &Connection) -> rusqlite::Result<i64> {
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
+pub struct ValorFicha {
+    pub faceta: String,
+    pub valor: String,
+    pub origem: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
 pub struct DocumentoListado {
+    #[serde(skip)]
+    pub id: i64,
     pub caminho: String,
     pub hash: String,
     pub tamanho: i64,
     pub ausente: bool,
+    pub situacao: Option<String>,
+    pub motivo: Option<String>,
+    pub ficha: Vec<ValorFicha>,
 }
 
 /// Lista os documentos cujo caminho começa com `prefixo` (uma pasta), em ordem de caminho.
+/// `situacao` filtra pela situação perante o esquema (ex.: "fora_do_padrao").
 pub fn listar_documentos(
     conn: &Connection,
     prefixo: &str,
+    situacao: Option<&str>,
     limite: i64,
 ) -> rusqlite::Result<Vec<DocumentoListado>> {
     // substr em vez de LIKE: "_" e "%" são comuns nos nomes de pasta (ex.: 00_PERMANENTE)
     // e teriam significado especial no LIKE.
     let mut st = conn.prepare(
-        "SELECT caminho, hash, tamanho, ausente_desde IS NOT NULL
+        "SELECT id, caminho, hash, tamanho, ausente_desde IS NOT NULL, situacao, motivo
            FROM documento
           WHERE substr(caminho, 1, ?1) = ?2
+            AND (?3 IS NULL OR situacao = ?3)
           ORDER BY ausente_desde IS NOT NULL, caminho
-          LIMIT ?3",
+          LIMIT ?4",
     )?;
     let linhas = st.query_map(
-        rusqlite::params![prefixo.chars().count() as i64, prefixo, limite],
+        rusqlite::params![prefixo.chars().count() as i64, prefixo, situacao, limite],
         |l| {
             Ok(DocumentoListado {
-                caminho: l.get(0)?,
-                hash: l.get(1)?,
-                tamanho: l.get(2)?,
-                ausente: l.get(3)?,
+                id: l.get(0)?,
+                caminho: l.get(1)?,
+                hash: l.get(2)?,
+                tamanho: l.get(3)?,
+                ausente: l.get(4)?,
+                situacao: l.get(5)?,
+                motivo: l.get(6)?,
+                ficha: Vec::new(),
             })
         },
+    )?;
+    let mut documentos: Vec<DocumentoListado> = linhas.collect::<rusqlite::Result<_>>()?;
+    let mut st = conn.prepare(
+        "SELECT faceta, valor, origem FROM ficha WHERE documento_id = ?1 ORDER BY rowid",
+    )?;
+    for d in documentos.iter_mut() {
+        let valores = st.query_map([d.id], |l| {
+            Ok(ValorFicha { faceta: l.get(0)?, valor: l.get(1)?, origem: l.get(2)? })
+        })?;
+        d.ficha = valores.collect::<rusqlite::Result<_>>()?;
+    }
+    Ok(documentos)
+}
+
+/// Quantos documentos presentes há em cada situação, dentro da pasta.
+pub fn contagem_situacoes(
+    conn: &Connection,
+    prefixo: &str,
+) -> rusqlite::Result<std::collections::BTreeMap<String, i64>> {
+    let mut st = conn.prepare(
+        "SELECT coalesce(situacao, 'sem_esquema'), count(*) FROM documento
+          WHERE ausente_desde IS NULL AND substr(caminho, 1, ?1) = ?2
+          GROUP BY 1",
+    )?;
+    let linhas = st.query_map(
+        rusqlite::params![prefixo.chars().count() as i64, prefixo],
+        |l| Ok((l.get::<_, String>(0)?, l.get::<_, i64>(1)?)),
     )?;
     linhas.collect()
 }

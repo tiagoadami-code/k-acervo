@@ -1,0 +1,119 @@
+# Esquema do acervo Biblioteca técnica — K-Acervo
+#
+# Este arquivo fica na pasta raiz da biblioteca e pode ser editado à mão.
+# Linhas começadas por # são comentários. A Biblioteca não tem dossiês: cada tipo de
+# material tem sua pasta, logo abaixo da pasta raiz.
+# ATENÇÃO: os nomes das pastas abaixo são sugestões; ajuste-os aos nomes reais.
+
+[acervo]
+codigo = "biblioteca"
+nome = "Biblioteca técnica"
+versao_esquema = 1
+descricao = "Normas, livros, manuais, cartilhas, estudos, apresentações e notícias"
+
+[modelo_pastas]
+pastas = ["Normas", "Ebooks e livros", "Manuais e guias", "Cartilhas", "Estudos e artigos", "Apresentações", "Notícias"]
+
+# ============================== Facetas ==============================
+
+[[faceta]]
+codigo = "tema"
+nome = "Tema"
+tipo = "hierarquica"
+multipla = true
+novos_valores = true          # sem lista inicial: os temas são criados conforme o uso
+
+[[faceta]]
+codigo = "especie"
+nome = "Espécie normativa"
+tipo = "lista"
+valores = ["EC", "LC", "Lei", "Decreto", "IN", "Portaria", "Resolução", "Ato Conjunto",
+           "Nota Técnica", "Solução de Consulta", "PL"]
+
+[[faceta]]
+codigo = "orgao"
+nome = "Órgão"
+tipo = "cadastro"
+valores = ["RFB", "CGIBS", "CGSN", "CFC", "CRC", "JUCESP", "Prefeitura de Jundiaí"]
+novos_valores = true
+
+[[faceta]]
+codigo = "numero"
+nome = "Número"
+tipo = "numero"
+
+[[faceta]]
+codigo = "ano"
+nome = "Ano"
+tipo = "periodo"
+
+[[faceta]]
+codigo = "situacao"
+nome = "Situação"
+tipo = "lista"
+valores = ["Vigente", "Alterada", "Revogada", "Projeto"]
+
+[[faceta]]
+codigo = "fonte"
+nome = "Fonte / autor"
+tipo = "cadastro"
+valores = ["Nibo", "SEBRAE", "Calima", "CFC"]
+novos_valores = true
+
+[[faceta]]
+codigo = "data"
+nome = "Data de publicação"
+tipo = "data"
+
+[[faceta]]
+codigo = "titulo"
+nome = "Título / assunto"
+tipo = "texto"
+
+# ============================== Regras de nome ==============================
+
+[[regra_nome]]
+nome = "Norma"
+quando = { tipo_documento = "NORMA" }
+padrao = "{especie}[-{orgao}]-{numero}-{ano:AAAA} - {titulo}"   # LC-214-2025 - Reforma Tributaria do Consumo.pdf
+
+[[regra_nome]]
+nome = "Demais materiais"
+padrao = "{fonte} - {titulo}"                                  # SEBRAE - Guia do MEI.pdf
+
+# ============================== Tipos de material ==============================
+
+[[tipo_documento]]
+codigo = "NORMA"
+nome = "Norma"
+pasta = 'Normas\**'
+
+[[tipo_documento]]
+codigo = "LIVRO"
+nome = "Ebook/Livro"
+pasta = 'Ebooks e livros\**'
+
+[[tipo_documento]]
+codigo = "MANUAL"
+nome = "Manual/Guia"
+pasta = 'Manuais e guias\**'
+
+[[tipo_documento]]
+codigo = "CARTILHA"
+nome = "Cartilha"
+pasta = 'Cartilhas\**'
+
+[[tipo_documento]]
+codigo = "ESTUDO"
+nome = "Estudo/Artigo"
+pasta = 'Estudos e artigos\**'
+
+[[tipo_documento]]
+codigo = "APRESENTACAO"
+nome = "Apresentação"
+pasta = 'Apresentações\**'
+
+[[tipo_documento]]
+codigo = "NOTICIA"
+nome = "Notícia"
+pasta = 'Notícias\**'
