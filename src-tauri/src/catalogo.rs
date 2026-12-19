@@ -1,0 +1,134 @@
+//! Catálogo: o banco de dados SQLite do K-Acervo.
+//!
+//! A estrutura do banco é criada e atualizada por "migrações" numeradas: cada
+//! item de `MIGRACOES` é aplicado uma única vez, na ordem, e o número da última
+//! aplicada fica guardado no próprio arquivo (`PRAGMA user_version`). Para mudar
+//! a estrutura, acrescente um item novo ao fim da lista; nunca altere os antigos.
+//!
+//! O catálogo pode ser reconstruído a partir das pastas: os arquivos continuam
+//! sendo a fonte da verdade.
+
+use rusqlite::Connection;
+use std::path::Path;
+
+const MIGRACOES: &[&str] = &[
+    // 1 — documentos e histórico de varreduras.
+    r#"
+    CREATE TABLE documento (
+        id               INTEGER PRIMARY KEY,
+        caminho          TEXT    NOT NULL UNIQUE,  -- caminho completo atual do arquivo
+        hash             TEXT    NOT NULL,         -- SHA-256 do conteúdo, em hexadecimal
+        tamanho          INTEGER NOT NULL,         -- em bytes
+        modificado_em    INTEGER NOT NULL,         -- data de modificação do arquivo (nanossegundos desde 1970)
+        catalogado_em    TEXT    NOT NULL DEFAULT (datetime('now')),
+        ultima_varredura INTEGER,                  -- varredura em que o arquivo foi visto pela última vez
+        ausente_desde    TEXT                      -- preenchido quando o arquivo não é mais encontrado
+    );
+    CREATE INDEX documento_hash ON documento(hash);
+
+    CREATE TABLE varredura (
+        id            INTEGER PRIMARY KEY,
+        pasta         TEXT    NOT NULL,
+        iniciada_em   TEXT    NOT NULL DEFAULT (datetime('now')),
+        concluida_em  TEXT,
+        novos         INTEGER NOT NULL DEFAULT 0,
+        movidos       INTEGER NOT NULL DEFAULT 0,
+        editados      INTEGER NOT NULL DEFAULT 0,
+        inalterados   INTEGER NOT NULL DEFAULT 0,
+        ausentes      INTEGER NOT NULL DEFAULT 0,
+        ignorados     INTEGER NOT NULL DEFAULT 0,
+        somente_nuvem INTEGER NOT NULL DEFAULT 0,
+        erros         INTEGER NOT NULL DEFAULT 0
+    );
+    "#,
+];
+
+/// Abre (ou cria) o catálogo no arquivo indicado e aplica as migrações pendentes.
+pub fn abrir(arquivo: &Path) -> rusqlite::Result<Connection> {
+    let conn = Connection::open(arquivo)?;
+    // WAL: modo de gravação mais seguro contra queda de energia e mais rápido.
+    conn.pragma_update(None, "journal_mode", "WAL")?;
+    preparar(conn)
+}
+
+/// Catálogo temporário, só na memória (usado nos testes).
+#[cfg(test)]
+pub fn abrir_em_memoria() -> rusqlite::Result<Connection> {
+    preparar(Connection::open_in_memory()?)
+}
+
+fn preparar(mut conn: Connection) -> rusqlite::Result<Connection> {
+    conn.pragma_update(None, "foreign_keys", "ON")?;
+    let versao: i64 = conn.pragma_query_value(None, "user_version", |l| l.get(0))?;
+    for (i, sql) in MIGRACOES.iter().enumerate().skip(versao as usize) {
+        let tx = conn.transaction()?;
+        tx.execute_batch(sql)?;
+        tx.pragma_update(None, "user_version", (i + 1) as i64)?;
+        tx.commit()?;
+    }
+    Ok(conn)
+}
+
+/// Quantidade de documentos presentes (não ausentes) no catálogo.
+pub fn total_documentos(conn: &Connection) -> rusqlite::Result<i64> {
+    conn.query_row(
+        "SELECT count(*) FROM documento WHERE ausente_desde IS NULL",
+        [],
+        |l| l.get(0),
+    )
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct DocumentoListado {
+    pub caminho: String,
+    pub hash: String,
+    pub tamanho: i64,
+    pub ausente: bool,
+}
+
+/// Lista os documentos cujo caminho começa com `prefixo` (uma pasta), em ordem de caminho.
+pub fn listar_documentos(
+    conn: &Connection,
+    prefixo: &str,
+    limite: i64,
+) -> rusqlite::Result<Vec<DocumentoListado>> {
+    // substr em vez de LIKE: "_" e "%" são comuns nos nomes de pasta (ex.: 00_PERMANENTE)
+    // e teriam significado especial no LIKE.
+    let mut st = conn.prepare(
+        "SELECT caminho, hash, tamanho, ausente_desde IS NOT NULL
+           FROM documento
+          WHERE substr(caminho, 1, ?1) = ?2
+          ORDER BY ausente_desde IS NOT NULL, caminho
+          LIMIT ?3",
+    )?;
+    let linhas = st.query_map(
+        rusqlite::params![prefixo.chars().count() as i64, prefixo, limite],
+        |l| {
+            Ok(DocumentoListado {
+                caminho: l.get(0)?,
+                hash: l.get(1)?,
+                tamanho: l.get(2)?,
+                ausente: l.get(3)?,
+            })
+        },
+    )?;
+    linhas.collect()
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+
+    #[test]
+    fn migracoes_aplicadas_uma_vez() {
+        let dir = tempfile::tempdir().unwrap();
+        let arq = dir.path().join("catalogo.db");
+        let conn = abrir(&arq).unwrap();
+        let v: i64 = conn.pragma_query_value(None, "user_version", |l| l.get(0)).unwrap();
+        assert_eq!(v as usize, MIGRACOES.len());
+        drop(conn);
+        // Reabrir não deve reaplicar nada nem dar erro.
+        let conn = abrir(&arq).unwrap();
+        assert_eq!(total_documentos(&conn).unwrap(), 0);
+    }
+}

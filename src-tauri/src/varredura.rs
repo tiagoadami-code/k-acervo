@@ -1,0 +1,502 @@
+//! Varredura: percorre uma pasta, calcula o hash de cada arquivo e atualiza o catálogo.
+//!
+//! A varredura **só lê** os arquivos: nada é movido, renomeado, alterado ou apagado.
+//!
+//! Reconciliação pelo hash (CLAUDE.md, seção 3):
+//! - caminho já catalogado, mesmo tamanho e data → inalterado (não recalcula o hash);
+//! - caminho já catalogado, conteúdo diferente → editado: atualiza o hash e mantém o documento;
+//! - caminho novo cujo hash é igual ao de um documento que sumiu → movido: atualiza o caminho
+//!   e mantém o documento (e, no futuro, a ficha);
+//! - caminho novo sem correspondência → novo documento;
+//! - documento catalogado que não foi encontrado → marcado como ausente (nunca é apagado);
+//! - mesmo hash em caminhos diferentes → duplicado, listado para a pessoa decidir.
+
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+use std::collections::HashMap;
+use std::fs::{File, Metadata};
+use std::io::Read;
+use std::path::{MAIN_SEPARATOR, Path, PathBuf};
+use std::time::UNIX_EPOCH;
+
+/// Arquivos que nunca entram no catálogo (comparação sem diferenciar maiúsculas).
+const NOMES_IGNORADOS: &[&str] = &[
+    "!fcinfo.ini", // controle do FileCenter: ignorar e nunca alterar
+    "desktop.ini",
+    "thumbs.db",
+    ".ds_store",
+];
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Progresso {
+    pub analisados: u64,
+    pub caminho_atual: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ErroArquivo {
+    pub caminho: String,
+    pub mensagem: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct GrupoDuplicado {
+    pub hash: String,
+    pub caminhos: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct Resumo {
+    pub pasta: String,
+    pub novos: u64,
+    pub movidos: u64,
+    pub editados: u64,
+    pub inalterados: u64,
+    pub ausentes: u64,
+    pub ignorados: u64,
+    pub somente_nuvem: u64,
+    pub erros: Vec<ErroArquivo>,
+    pub duplicados: Vec<GrupoDuplicado>,
+}
+
+/// Arquivo encontrado num caminho que ainda não está no catálogo.
+struct Candidato {
+    caminho: String,
+    hash: String,
+    tamanho: i64,
+    modificado_em: i64,
+}
+
+/// Varre `pasta` (e subpastas) e atualiza o catálogo. `progresso` é chamado a cada arquivo.
+pub fn varrer(
+    conn: &mut Connection,
+    pasta: &Path,
+    mut progresso: impl FnMut(&Progresso),
+) -> Result<Resumo, String> {
+    let raiz = std::path::absolute(pasta).map_err(|e| format!("Pasta inválida: {e}"))?;
+    if !raiz.is_dir() {
+        return Err(format!("A pasta não existe: {}", raiz.display()));
+    }
+    let raiz_txt = raiz
+        .to_str()
+        .ok_or("O nome da pasta tem caracteres que o Windows não consegue representar.")?
+        .to_string();
+    let prefixo = prefixo_da_pasta(&raiz_txt);
+
+    let mut resumo = Resumo { pasta: raiz_txt.clone(), ..Default::default() };
+    let tx = conn.transaction().map_err(erro_bd)?;
+    tx.execute("INSERT INTO varredura (pasta) VALUES (?1)", [&raiz_txt]).map_err(erro_bd)?;
+    let id_varredura = tx.last_insert_rowid();
+
+    let mut candidatos: Vec<Candidato> = Vec::new();
+    let mut analisados = 0u64;
+
+    {
+        let mut buscar = tx
+            .prepare("SELECT id, hash, tamanho, modificado_em FROM documento WHERE caminho = ?1")
+            .map_err(erro_bd)?;
+        let mut marcar_visto = tx
+            .prepare(
+                "UPDATE documento SET ultima_varredura = ?2, ausente_desde = NULL,
+                        hash = ?3, tamanho = ?4, modificado_em = ?5
+                  WHERE id = ?1",
+            )
+            .map_err(erro_bd)?;
+
+        for entrada in walkdir::WalkDir::new(&raiz).follow_links(false) {
+            let entrada = match entrada {
+                Ok(e) => e,
+                Err(e) => {
+                    resumo.erros.push(ErroArquivo {
+                        caminho: e.path().map(|p| p.display().to_string()).unwrap_or_default(),
+                        mensagem: format!("Não foi possível ler: {e}"),
+                    });
+                    continue;
+                }
+            };
+            if !entrada.file_type().is_file() {
+                continue; // pastas e atalhos simbólicos
+            }
+            let caminho_buf: PathBuf = entrada.path().to_path_buf();
+            let Some(caminho) = caminho_buf.to_str().map(str::to_string) else {
+                resumo.erros.push(ErroArquivo {
+                    caminho: caminho_buf.display().to_string(),
+                    mensagem: "Nome com caracteres que o Windows não consegue representar".into(),
+                });
+                continue;
+            };
+
+            analisados += 1;
+            progresso(&Progresso { analisados, caminho_atual: caminho.clone() });
+
+            if deve_ignorar(entrada.file_name().to_str().unwrap_or_default()) {
+                resumo.ignorados += 1;
+                continue;
+            }
+            let meta = match std::fs::symlink_metadata(&caminho_buf) {
+                Ok(m) => m,
+                Err(e) => {
+                    resumo.erros.push(ErroArquivo { caminho, mensagem: e.to_string() });
+                    continue;
+                }
+            };
+            if somente_na_nuvem(&meta) {
+                // Ler o arquivo faria o OneDrive/Google Drive baixá-lo inteiro.
+                resumo.somente_nuvem += 1;
+                continue;
+            }
+            let tamanho = meta.len() as i64;
+            let modificado_em = data_modificacao(&meta);
+
+            let existente: Option<(i64, String, i64, i64)> = buscar
+                .query_row([&caminho], |l| Ok((l.get(0)?, l.get(1)?, l.get(2)?, l.get(3)?)))
+                .optional()
+                .map_err(erro_bd)?;
+
+            match existente {
+                Some((id, hash, t, m)) if t == tamanho && m == modificado_em => {
+                    marcar_visto
+                        .execute(params![id, id_varredura, hash, tamanho, modificado_em])
+                        .map_err(erro_bd)?;
+                    resumo.inalterados += 1;
+                }
+                Some((id, hash_antigo, _, _)) => match calcular_hash(&caminho_buf) {
+                    Ok(hash) => {
+                        if hash == hash_antigo {
+                            resumo.inalterados += 1;
+                        } else {
+                            resumo.editados += 1;
+                        }
+                        marcar_visto
+                            .execute(params![id, id_varredura, hash, tamanho, modificado_em])
+                            .map_err(erro_bd)?;
+                    }
+                    Err(e) => resumo.erros.push(ErroArquivo { caminho, mensagem: e }),
+                },
+                None => match calcular_hash(&caminho_buf) {
+                    Ok(hash) => candidatos.push(Candidato { caminho, hash, tamanho, modificado_em }),
+                    Err(e) => resumo.erros.push(ErroArquivo { caminho, mensagem: e }),
+                },
+            }
+        }
+    }
+
+    // Documentos que sumiram: os desta pasta não vistos agora + os já marcados como ausentes.
+    let n_prefixo = prefixo.chars().count() as i64;
+    let mut sumidos: HashMap<String, Vec<i64>> = HashMap::new();
+    let mut sumidos_desta_pasta: Vec<i64> = Vec::new();
+    {
+        let mut st = tx
+            .prepare(
+                "SELECT id, hash, ausente_desde IS NULL FROM documento
+                  WHERE ultima_varredura IS NOT ?1
+                    AND (ausente_desde IS NOT NULL OR substr(caminho, 1, ?2) = ?3)
+                  ORDER BY id",
+            )
+            .map_err(erro_bd)?;
+        let linhas = st
+            .query_map(params![id_varredura, n_prefixo, prefixo], |l| {
+                Ok((l.get::<_, i64>(0)?, l.get::<_, String>(1)?, l.get::<_, bool>(2)?))
+            })
+            .map_err(erro_bd)?;
+        for linha in linhas {
+            let (id, hash, presente_ate_agora) = linha.map_err(erro_bd)?;
+            if presente_ate_agora {
+                sumidos_desta_pasta.push(id);
+            }
+            sumidos.entry(hash).or_default().push(id);
+        }
+    }
+
+    // Caminhos novos: movidos (mesmo hash de um sumido) ou documentos novos.
+    let mut reaproveitados: Vec<i64> = Vec::new();
+    for c in &candidatos {
+        let id_movido = sumidos.get_mut(&c.hash).and_then(|ids| {
+            if ids.is_empty() { None } else { Some(ids.remove(0)) }
+        });
+        match id_movido {
+            Some(id) => {
+                tx.execute(
+                    "UPDATE documento SET caminho = ?2, tamanho = ?3, modificado_em = ?4,
+                            ultima_varredura = ?5, ausente_desde = NULL
+                      WHERE id = ?1",
+                    params![id, c.caminho, c.tamanho, c.modificado_em, id_varredura],
+                )
+                .map_err(erro_bd)?;
+                reaproveitados.push(id);
+                resumo.movidos += 1;
+            }
+            None => {
+                tx.execute(
+                    "INSERT INTO documento (caminho, hash, tamanho, modificado_em, ultima_varredura)
+                     VALUES (?1, ?2, ?3, ?4, ?5)",
+                    params![c.caminho, c.hash, c.tamanho, c.modificado_em, id_varredura],
+                )
+                .map_err(erro_bd)?;
+                resumo.novos += 1;
+            }
+        }
+    }
+
+    // O que sumiu desta pasta e não reapareceu em outro lugar fica marcado como ausente.
+    for id in sumidos_desta_pasta.iter().filter(|id| !reaproveitados.contains(id)) {
+        tx.execute(
+            "UPDATE documento SET ausente_desde = datetime('now') WHERE id = ?1",
+            [id],
+        )
+        .map_err(erro_bd)?;
+        resumo.ausentes += 1;
+    }
+
+    resumo.duplicados = duplicados(&tx, &prefixo).map_err(erro_bd)?;
+
+    tx.execute(
+        "UPDATE varredura SET concluida_em = datetime('now'), novos = ?2, movidos = ?3,
+                editados = ?4, inalterados = ?5, ausentes = ?6, ignorados = ?7,
+                somente_nuvem = ?8, erros = ?9
+          WHERE id = ?1",
+        params![
+            id_varredura,
+            resumo.novos as i64,
+            resumo.movidos as i64,
+            resumo.editados as i64,
+            resumo.inalterados as i64,
+            resumo.ausentes as i64,
+            resumo.ignorados as i64,
+            resumo.somente_nuvem as i64,
+            resumo.erros.len() as i64
+        ],
+    )
+    .map_err(erro_bd)?;
+    tx.commit().map_err(erro_bd)?;
+    Ok(resumo)
+}
+
+/// Texto que todo caminho dentro da pasta começa com (a pasta + separador).
+pub fn prefixo_da_pasta(pasta: &str) -> String {
+    if pasta.ends_with(MAIN_SEPARATOR) {
+        pasta.to_string()
+    } else {
+        format!("{pasta}{MAIN_SEPARATOR}")
+    }
+}
+
+/// Grupos de documentos presentes com o mesmo hash, com pelo menos um caminho na pasta.
+fn duplicados(conn: &Connection, prefixo: &str) -> rusqlite::Result<Vec<GrupoDuplicado>> {
+    let mut st = conn.prepare(
+        "SELECT hash, caminho FROM documento
+          WHERE ausente_desde IS NULL
+            AND hash IN (SELECT hash FROM documento
+                          WHERE ausente_desde IS NULL
+                          GROUP BY hash HAVING count(*) > 1)
+            AND hash IN (SELECT hash FROM documento WHERE substr(caminho, 1, ?1) = ?2)
+          ORDER BY hash, caminho",
+    )?;
+    let mut grupos: Vec<GrupoDuplicado> = Vec::new();
+    let linhas = st.query_map(params![prefixo.chars().count() as i64, prefixo], |l| {
+        Ok((l.get::<_, String>(0)?, l.get::<_, String>(1)?))
+    })?;
+    for linha in linhas {
+        let (hash, caminho) = linha?;
+        match grupos.last_mut() {
+            Some(g) if g.hash == hash => g.caminhos.push(caminho),
+            _ => grupos.push(GrupoDuplicado { hash, caminhos: vec![caminho] }),
+        }
+    }
+    Ok(grupos)
+}
+
+fn deve_ignorar(nome: &str) -> bool {
+    let minusculo = nome.to_lowercase();
+    NOMES_IGNORADOS.contains(&minusculo.as_str())
+        || minusculo.starts_with("~$") // arquivo temporário do Office aberto
+}
+
+/// SHA-256 do conteúdo, lendo o arquivo em blocos (serve para arquivos grandes).
+pub fn calcular_hash(caminho: &Path) -> Result<String, String> {
+    let mut arquivo = File::open(caminho).map_err(|e| format!("Não foi possível abrir: {e}"))?;
+    let mut hasher = Sha256::new();
+    let mut bloco = vec![0u8; 1024 * 1024];
+    loop {
+        let n = arquivo.read(&mut bloco).map_err(|e| format!("Erro de leitura: {e}"))?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&bloco[..n]);
+    }
+    Ok(hasher.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
+
+fn data_modificacao(meta: &Metadata) -> i64 {
+    meta.modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos() as i64)
+        .unwrap_or(0)
+}
+
+/// Arquivo do OneDrive/Google Drive que está só na nuvem (marcador, sem o conteúdo no disco).
+#[cfg(windows)]
+fn somente_na_nuvem(meta: &Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    const OFFLINE: u32 = 0x0000_1000;
+    const RECALL_ON_OPEN: u32 = 0x0004_0000;
+    const RECALL_ON_DATA_ACCESS: u32 = 0x0040_0000;
+    meta.file_attributes() & (OFFLINE | RECALL_ON_OPEN | RECALL_ON_DATA_ACCESS) != 0
+}
+
+#[cfg(not(windows))]
+fn somente_na_nuvem(_meta: &Metadata) -> bool {
+    false
+}
+
+fn erro_bd(e: rusqlite::Error) -> String {
+    format!("Erro no catálogo: {e}")
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+    use crate::catalogo;
+    use std::fs;
+
+    fn varrer_sem_progresso(conn: &mut Connection, pasta: &Path) -> Resumo {
+        varrer(conn, pasta, |_| {}).unwrap()
+    }
+
+    fn id_de(conn: &Connection, caminho: &Path) -> i64 {
+        conn.query_row(
+            "SELECT id FROM documento WHERE caminho = ?1",
+            [caminho.to_str().unwrap()],
+            |l| l.get(0),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn hash_conhecido() {
+        let dir = tempfile::tempdir().unwrap();
+        let arq = dir.path().join("a.txt");
+        fs::write(&arq, "abc").unwrap();
+        assert_eq!(
+            calcular_hash(&arq).unwrap(),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+    }
+
+    #[test]
+    fn primeira_varredura_cataloga_e_ignora_controles() {
+        let dir = tempfile::tempdir().unwrap();
+        let sub = dir.path().join("0002 - XANZILIO").join("00_PERMANENTE");
+        fs::create_dir_all(&sub).unwrap();
+        fs::write(sub.join("20261215-0002-CNPJ.pdf"), "cartao").unwrap();
+        fs::write(sub.join("Certidão nº 1 – Ação.pdf"), "certidao").unwrap();
+        fs::write(sub.join("!fcinfo.ini"), "[FileCenter]").unwrap();
+        fs::write(sub.join("~$rascunho.docx"), "tmp").unwrap();
+
+        let mut conn = catalogo::abrir_em_memoria().unwrap();
+        let r = varrer_sem_progresso(&mut conn, dir.path());
+        assert_eq!(r.novos, 2);
+        assert_eq!(r.ignorados, 2);
+        assert!(r.erros.is_empty());
+        assert_eq!(catalogo::total_documentos(&conn).unwrap(), 2);
+        // O arquivo do FileCenter continua intacto.
+        assert_eq!(fs::read_to_string(sub.join("!fcinfo.ini")).unwrap(), "[FileCenter]");
+    }
+
+    #[test]
+    fn segunda_varredura_sem_mudancas() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("a.pdf"), "a").unwrap();
+        let mut conn = catalogo::abrir_em_memoria().unwrap();
+        varrer_sem_progresso(&mut conn, dir.path());
+        let r = varrer_sem_progresso(&mut conn, dir.path());
+        assert_eq!((r.novos, r.inalterados, r.ausentes), (0, 1, 0));
+    }
+
+    #[test]
+    fn arquivo_editado_mantem_documento() {
+        let dir = tempfile::tempdir().unwrap();
+        let arq = dir.path().join("a.pdf");
+        fs::write(&arq, "versao 1").unwrap();
+        let mut conn = catalogo::abrir_em_memoria().unwrap();
+        varrer_sem_progresso(&mut conn, dir.path());
+        let id = id_de(&conn, &arq);
+
+        fs::write(&arq, "versao 2, maior").unwrap();
+        let r = varrer_sem_progresso(&mut conn, dir.path());
+        assert_eq!((r.editados, r.novos), (1, 0));
+        assert_eq!(id_de(&conn, &arq), id);
+    }
+
+    #[test]
+    fn arquivo_movido_mantem_documento() {
+        let dir = tempfile::tempdir().unwrap();
+        let antes = dir.path().join("entrada").join("scan001.pdf");
+        let depois = dir.path().join("0002 - XANZILIO").join("20261215-0002-CNPJ.pdf");
+        fs::create_dir_all(antes.parent().unwrap()).unwrap();
+        fs::create_dir_all(depois.parent().unwrap()).unwrap();
+        fs::write(&antes, "conteudo do cartao").unwrap();
+        let mut conn = catalogo::abrir_em_memoria().unwrap();
+        varrer_sem_progresso(&mut conn, dir.path());
+        let id = id_de(&conn, &antes);
+
+        fs::rename(&antes, &depois).unwrap();
+        let r = varrer_sem_progresso(&mut conn, dir.path());
+        assert_eq!((r.movidos, r.novos, r.ausentes), (1, 0, 0));
+        assert_eq!(id_de(&conn, &depois), id);
+    }
+
+    #[test]
+    fn arquivo_apagado_fica_ausente_e_volta_ao_reaparecer() {
+        let dir = tempfile::tempdir().unwrap();
+        let arq = dir.path().join("a.pdf");
+        fs::write(&arq, "a").unwrap();
+        let mut conn = catalogo::abrir_em_memoria().unwrap();
+        varrer_sem_progresso(&mut conn, dir.path());
+        let id = id_de(&conn, &arq);
+
+        let copia = fs::read(&arq).unwrap();
+        fs::remove_file(&arq).unwrap();
+        let r = varrer_sem_progresso(&mut conn, dir.path());
+        assert_eq!(r.ausentes, 1);
+        assert_eq!(catalogo::total_documentos(&conn).unwrap(), 0);
+
+        // Reaparece em outro lugar, numa varredura posterior: é o mesmo documento.
+        let novo = dir.path().join("outra").join("a.pdf");
+        fs::create_dir_all(novo.parent().unwrap()).unwrap();
+        fs::write(&novo, copia).unwrap();
+        let r = varrer_sem_progresso(&mut conn, dir.path());
+        assert_eq!((r.movidos, r.novos), (1, 0));
+        assert_eq!(id_de(&conn, &novo), id);
+    }
+
+    #[test]
+    fn duplicados_sao_listados() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("a.pdf"), "igual").unwrap();
+        fs::write(dir.path().join("b.pdf"), "igual").unwrap();
+        fs::write(dir.path().join("c.pdf"), "diferente").unwrap();
+        let mut conn = catalogo::abrir_em_memoria().unwrap();
+        let r = varrer_sem_progresso(&mut conn, dir.path());
+        assert_eq!(r.duplicados.len(), 1);
+        assert_eq!(r.duplicados[0].caminhos.len(), 2);
+    }
+
+    #[test]
+    fn pasta_com_sublinhado_nao_mistura_com_vizinha() {
+        // "00_A" não pode ser tratada como prefixo de "00XA" (no LIKE, "_" casa qualquer letra).
+        let dir = tempfile::tempdir().unwrap();
+        let p1 = dir.path().join("00_A");
+        let p2 = dir.path().join("00XA");
+        fs::create_dir_all(&p1).unwrap();
+        fs::create_dir_all(&p2).unwrap();
+        fs::write(p2.join("x.pdf"), "x").unwrap();
+        let mut conn = catalogo::abrir_em_memoria().unwrap();
+        varrer_sem_progresso(&mut conn, &p2);
+        let r = varrer_sem_progresso(&mut conn, &p1);
+        assert_eq!(r.ausentes, 0);
+        assert_eq!(catalogo::total_documentos(&conn).unwrap(), 1);
+    }
+}
