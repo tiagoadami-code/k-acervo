@@ -24,6 +24,9 @@ const DICAS: Record<string, string> = {
   texto: "Texto livre",
 };
 
+/** Opção da lista que abre o campo de texto. */
+const OUTRO = "\u0000outro";
+
 const efetivos = (f: FacetaFicha) => (f.manuais.length ? f.manuais : f.automaticos);
 
 type Props = { documentoId: number; onFechar: () => void; onSalvo: () => void };
@@ -34,6 +37,8 @@ export default function TelaFicha({ documentoId, onFechar, onSalvo }: Props) {
   const [edicao, setEdicao] = useState<Record<string, string[]>>({});
   /** Facetas que voltam ao automático ao salvar. */
   const [voltar, setVoltar] = useState<string[]>([]);
+  /** Campos (faceta:posição) em que se escolheu "Outro valor…". */
+  const [outros, setOutros] = useState<string[]>([]);
   const [erro, setErro] = useState<string | null>(null);
   const [mensagem, setMensagem] = useState<string | null>(null);
 
@@ -77,6 +82,7 @@ export default function TelaFicha({ documentoId, onFechar, onSalvo }: Props) {
       setFicha(nova);
       setEdicao({});
       setVoltar([]);
+      setOutros([]);
       setMensagem("Ficha salva. Nenhum arquivo foi alterado.");
       onSalvo();
     } catch (e) {
@@ -98,41 +104,58 @@ export default function TelaFicha({ documentoId, onFechar, onSalvo }: Props) {
   }
 
   function campo(f: FacetaFicha, valor: string, i: number) {
-    const id = `lista-${f.codigo}`;
     const aoMudar = (v: string) => mudar(f.codigo, i, v);
-    if (f.tipo === "tipo_documento" || (f.opcoes.length > 0 && !f.aceita_novos)) {
+    const chave = `${f.codigo}:${i}`;
+    if (f.opcoes.length > 0) {
+      // Lista de escolha; "Outro valor…" abre um campo de texto (se a faceta aceitar).
+      const naLista = f.opcoes.some((o) => o.valor === valor);
+      const outro = f.aceita_novos && (outros.includes(chave) || (valor !== "" && !naLista));
       return (
-        <select value={valor} onChange={(e) => aoMudar(e.target.value)}>
-          <option value="">— escolha —</option>
-          {f.opcoes.map((o) => (
-            <option key={o.valor} value={o.valor}>
-              {o.rotulo ? `${o.valor} — ${o.rotulo}` : o.valor}
-            </option>
-          ))}
-        </select>
+        <>
+          <select
+            value={outro ? OUTRO : valor}
+            onChange={(e) => {
+              if (e.target.value === OUTRO) {
+                setOutros((l) => [...l, chave]);
+                aoMudar("");
+              } else {
+                setOutros((l) => l.filter((c) => c !== chave));
+                aoMudar(e.target.value);
+              }
+            }}
+          >
+            <option value="">— escolha —</option>
+            {f.opcoes.map((o) => (
+              <option key={o.valor} value={o.valor}>
+                {o.rotulo ? `${o.valor} — ${o.rotulo}` : o.valor}
+              </option>
+            ))}
+            {f.aceita_novos && <option value={OUTRO}>Outro valor…</option>}
+          </select>
+          {outro && (
+            <input
+              autoFocus
+              className="outro-valor"
+              placeholder="Digite o valor"
+              value={valor}
+              onChange={(e) => aoMudar(e.target.value)}
+            />
+          )}
+        </>
       );
     }
     if (f.tipo === "data") {
       return <input type="date" value={valor} onChange={(e) => aoMudar(e.target.value)} />;
     }
     return (
-      <>
-        <input
-          list={f.opcoes.length ? id : undefined}
-          placeholder={
-            DICAS[f.tipo] ?? (f.tipo === "hierarquica" ? "Ex.: Tributário > Consumo" : "Valor")
-          }
-          value={valor}
-          onChange={(e) => aoMudar(e.target.value)}
-        />
-        {f.opcoes.length > 0 && (
-          <datalist id={id}>
-            {f.opcoes.map((o) => (
-              <option key={o.valor} value={o.valor} />
-            ))}
-          </datalist>
-        )}
-      </>
+      <input
+        placeholder={
+          DICAS[f.tipo] ??
+          (f.tipo === "hierarquica" ? "Ex.: Tributário > Consumo" : "Digite o valor")
+        }
+        value={valor}
+        onChange={(e) => aoMudar(e.target.value)}
+      />
     );
   }
 

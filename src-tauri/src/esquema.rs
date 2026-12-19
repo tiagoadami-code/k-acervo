@@ -274,6 +274,27 @@ impl EsquemaCompilado {
         &self.esquema.acervo.nome
     }
 
+    /// Aviso se a pasta raiz parece ser um dossiê (o esquema deveria estar na pasta acima).
+    pub fn aviso_raiz(&self, raiz: &Path) -> Option<String> {
+        let cfg = self.esquema.dossie.as_ref()?;
+        let nome = raiz.file_name()?.to_string_lossy().into_owned();
+        let re = self.dossie_re.as_ref()?;
+        re.is_match(&nome).then(|| {
+            let acima = raiz
+                .parent()
+                .and_then(|p| p.file_name())
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            format!(
+                "Esta pasta parece ser um dossiê ({}: \"{nome}\"). O esquema {} deve ficar na \
+                 pasta que contém os dossiês{}, e é ela que deve ser vigiada.",
+                cfg.nome,
+                self.esquema.acervo.nome,
+                if acima.is_empty() { String::new() } else { format!(" (ex.: \"{acima}\" ou outra acima)") }
+            )
+        })
+    }
+
     /// Nomes para mostrar na tela: faceta/tipo (código) → nome completo.
     pub fn rotulos(&self) -> Rotulos {
         let mut facetas: BTreeMap<String, String> = self
@@ -707,6 +728,16 @@ fn alternativas<'a>(valores: impl Iterator<Item = &'a str>) -> String {
     lista.sort_by_key(|v| std::cmp::Reverse(v.chars().count()));
     let partes: Vec<String> = lista.iter().map(|v| regex::escape(v)).collect();
     format!("(?:{})", partes.join("|"))
+}
+
+#[cfg(test)]
+#[test]
+fn aviso_quando_a_raiz_e_um_dossie() {
+    let e = EsquemaCompilado::de_texto(MODELOS[0].2).unwrap();
+    assert!(e.aviso_raiz(Path::new("/teste/0002 - XANZILIO")).is_some());
+    assert!(e.aviso_raiz(Path::new("/teste/PESSOA JURIDICA")).is_none());
+    let b = EsquemaCompilado::de_texto(MODELOS[1].2).unwrap();
+    assert!(b.aviso_raiz(Path::new("/teste/0002 - XANZILIO")).is_none(), "sem dossiê");
 }
 
 fn compilar_padrao_dossie(d: &ConfigDossie) -> Result<Regex, String> {

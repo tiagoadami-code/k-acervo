@@ -33,6 +33,8 @@ struct PastaVigiada {
     /// Nome do acervo, se a pasta tem esquema.
     acervo: Option<String>,
     erro_esquema: Option<String>,
+    /// Aviso sobre o esquema (ex.: a pasta vigiada parece ser um dossiê).
+    aviso_esquema: Option<String>,
     /// Documentos por situação perante o esquema (no_padrao, fora_do_padrao...).
     situacoes: std::collections::BTreeMap<String, i64>,
 }
@@ -78,12 +80,14 @@ fn listar_pastas_vigiadas(estado: State<'_, Estado>) -> Result<Vec<PastaVigiada>
                 Some(Some(e)) => ("erro", Some(e)),
                 None => ("parada", None),
             };
-            let (acervo, erro_esquema) =
-                match estado.esquemas.obter(std::path::Path::new(&caminho)) {
-                    acervo::EstadoEsquema::Sem => (None, None),
-                    acervo::EstadoEsquema::Carregado(e) => (Some(e.nome().to_string()), None),
-                    acervo::EstadoEsquema::ComErro(e) => (None, Some(e)),
-                };
+            let raiz = std::path::Path::new(&caminho);
+            let (acervo, erro_esquema, aviso_esquema) = match estado.esquemas.obter(raiz) {
+                acervo::EstadoEsquema::Sem => (None, None, None),
+                acervo::EstadoEsquema::Carregado(e) => {
+                    (Some(e.nome().to_string()), None, e.aviso_raiz(raiz))
+                }
+                acervo::EstadoEsquema::ComErro(e) => (None, Some(e), None),
+            };
             let situacoes =
                 catalogo::contagem_situacoes(&conn, &varredura::prefixo_da_pasta(&caminho))
                     .map_err(|e| e.to_string())?;
@@ -94,6 +98,7 @@ fn listar_pastas_vigiadas(estado: State<'_, Estado>) -> Result<Vec<PastaVigiada>
                 erro,
                 acervo,
                 erro_esquema,
+                aviso_esquema,
                 situacoes,
             })
         })
@@ -189,6 +194,13 @@ fn listar_documentos(
 #[tauri::command]
 fn modelos_esquema() -> Vec<ModeloEsquema> {
     esquema::MODELOS.iter().map(|(codigo, nome, _)| ModeloEsquema { codigo, nome }).collect()
+}
+
+/// Aviso a mostrar antes de aplicar o modelo na pasta (ex.: a pasta parece ser um dossiê).
+#[tauri::command]
+fn aviso_modelo_esquema(pasta: String, modelo: String) -> Option<String> {
+    let (_, _, texto) = esquema::MODELOS.iter().find(|(c, _, _)| *c == modelo)?;
+    esquema::EsquemaCompilado::de_texto(texto).ok()?.aviso_raiz(std::path::Path::new(&pasta))
 }
 
 /// Cria o arquivo de esquema na pasta vigiada a partir de um modelo (a tela pede confirmação
@@ -356,6 +368,7 @@ pub fn run() {
             listar_documentos,
             modelos_esquema,
             aplicar_modelo_esquema,
+            aviso_modelo_esquema,
             reler_esquema,
             rotulos_esquema,
             ler_cadastro,

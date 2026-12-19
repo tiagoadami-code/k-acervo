@@ -14,6 +14,7 @@ type PastaVigiada = {
   erro: string | null;
   acervo: string | null;
   erro_esquema: string | null;
+  aviso_esquema: string | null;
   situacoes: Record<string, number>;
 };
 type ModeloEsquema = { codigo: string; nome: string };
@@ -220,11 +221,21 @@ function App() {
   async function criarEsquema(pasta: string) {
     const modelo = modelos.find((m) => m.codigo === modeloEscolhido);
     if (!modelo) return;
+    const aviso = await invoke<string | null>("aviso_modelo_esquema", {
+      pasta,
+      modelo: modelo.codigo,
+    }).catch(() => null);
     const confirmou = await ask(
-      `Criar o esquema "${modelo.nome}" nesta pasta?\n\n${pasta}\n\n` +
+      (aviso ? `ATENÇÃO: ${aviso}\n\n` : "") +
+        `Criar o esquema "${modelo.nome}" nesta pasta?\n\n${pasta}\n\n` +
         "Será criado o arquivo k-acervo.esquema.toml dentro dela. Nenhum documento é movido, " +
         "renomeado ou alterado.",
-      { title: "K-Acervo", kind: "info", okLabel: "Criar esquema", cancelLabel: "Cancelar" },
+      {
+        title: "K-Acervo",
+        kind: aviso ? "warning" : "info",
+        okLabel: aviso ? "Criar mesmo assim" : "Criar esquema",
+        cancelLabel: "Cancelar",
+      },
     );
     if (!confirmou) return;
     setErro(null);
@@ -296,6 +307,9 @@ function App() {
                           >
                             Cadastro…
                           </button>
+                          {p.aviso_esquema && (
+                            <div className="aviso-esquema">⚠ {p.aviso_esquema}</div>
+                          )}
                           <div className="contagens">
                             {SITUACOES.filter((s) => p.situacoes[s.codigo]).map((s) => (
                               <button
