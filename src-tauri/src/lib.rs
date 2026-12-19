@@ -1,6 +1,7 @@
 //! Núcleo do K-Acervo: liga as telas ao catálogo, à varredura, ao vigia e aos esquemas.
 
 mod acervo;
+mod cadastro;
 mod catalogo;
 mod esquema;
 mod varredura;
@@ -215,6 +216,50 @@ fn rotulos_esquema(estado: State<'_, Estado>, pasta: String) -> Option<esquema::
     }
 }
 
+/// Pasta (na pasta de dados do app) onde ficam as cópias anteriores dos esquemas.
+fn pasta_copias(estado: &Estado) -> PathBuf {
+    estado
+        .arquivo
+        .parent()
+        .map(|p| p.join("esquemas_anteriores"))
+        .unwrap_or_else(|| PathBuf::from("esquemas_anteriores"))
+}
+
+/// Facetas e tipos de documento do esquema da pasta, com a contagem de uso de cada valor.
+#[tauri::command]
+fn ler_cadastro(estado: State<'_, Estado>, pasta: String) -> Result<cadastro::Cadastro, String> {
+    let mut c = cadastro::ler_da_pasta(std::path::Path::new(&pasta), &pasta_copias(&estado))?;
+    let conn = estado.conn.lock().map_err(|e| e.to_string())?;
+    c.uso = catalogo::contagem_valores(&conn, &varredura::prefixo_da_pasta(&pasta))
+        .map_err(|e| e.to_string())?;
+    Ok(c)
+}
+
+/// Grava o cadastro editado no arquivo de esquema (a tela pede confirmação antes, mostrando a
+/// prévia). Com `so_previa`, só devolve a lista de mudanças. Depois de gravar, refaz as fichas.
+#[tauri::command]
+fn salvar_cadastro(
+    estado: State<'_, Estado>,
+    pasta: String,
+    versao: String,
+    cadastro: cadastro::CadastroEditado,
+    so_previa: bool,
+) -> Result<Vec<String>, String> {
+    let raiz = std::path::Path::new(&pasta);
+    let mudancas = cadastro::salvar(raiz, &pasta_copias(&estado), &versao, &cadastro, so_previa)?;
+    if !so_previa && !mudancas.is_empty() {
+        reler_esquema(estado, pasta)?;
+    }
+    Ok(mudancas)
+}
+
+/// Volta o esquema da pasta para a versão anterior à última gravação e refaz as fichas.
+#[tauri::command]
+fn desfazer_cadastro(estado: State<'_, Estado>, pasta: String) -> Result<(), String> {
+    cadastro::desfazer(std::path::Path::new(&pasta), &pasta_copias(&estado))?;
+    reler_esquema(estado, pasta)
+}
+
 /// Lê de novo o esquema da pasta e refaz as fichas automáticas.
 #[tauri::command]
 fn reler_esquema(estado: State<'_, Estado>, pasta: String) -> Result<(), String> {
@@ -267,7 +312,10 @@ pub fn run() {
             modelos_esquema,
             aplicar_modelo_esquema,
             reler_esquema,
-            rotulos_esquema
+            rotulos_esquema,
+            ler_cadastro,
+            salvar_cadastro,
+            desfazer_cadastro
         ])
         .run(tauri::generate_context!())
         .expect("erro ao iniciar o K-Acervo");

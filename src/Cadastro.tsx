@@ -1,0 +1,653 @@
+import { useEffect, useMemo, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { ask } from "@tauri-apps/plugin-dialog";
+
+type TipoFaceta = "lista" | "hierarquica" | "data" | "periodo" | "texto" | "numero" | "cadastro";
+type FacetaCadastro = {
+  codigo: string;
+  nome: string;
+  tipo: TipoFaceta;
+  valores: string[];
+  multipla: boolean;
+  novos_valores: boolean;
+  descricao: string;
+};
+type DestinoCadastro = { pasta: string; condicao: string };
+type TipoCadastro = {
+  codigo: string;
+  nome: string;
+  descricao: string;
+  destinos: DestinoCadastro[];
+  data_que_vale: string;
+  validade: string;
+};
+type Cadastro = {
+  acervo: string;
+  versao: string;
+  facetas: FacetaCadastro[];
+  tipos: TipoCadastro[];
+  uso: Record<string, Record<string, number>>;
+  copias_anteriores: number;
+};
+
+const TIPOS_FACETA: { codigo: TipoFaceta; nome: string }[] = [
+  { codigo: "lista", nome: "Lista fechada" },
+  { codigo: "hierarquica", nome: "Lista hierárquica" },
+  { codigo: "cadastro", nome: "Cadastro" },
+  { codigo: "data", nome: "Data" },
+  { codigo: "periodo", nome: "Período (mês ou ano)" },
+  { codigo: "texto", nome: "Texto" },
+  { codigo: "numero", nome: "Número" },
+];
+const nomeTipoFaceta = (t: TipoFaceta) => TIPOS_FACETA.find((x) => x.codigo === t)?.nome ?? t;
+const temLista = (t: TipoFaceta) => t === "lista" || t === "hierarquica" || t === "cadastro";
+
+/** "Órgão emissor" → "orgao_emissor" (código usado no arquivo de esquema). */
+function codigoDeFaceta(nome: string): string {
+  return nome
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .replace(/^(\d)/, "f_$1");
+}
+
+/** Código de tipo de documento: maiúsculas sem acento, números e "-". */
+function codigoDeTipo(texto: string): string {
+  return texto
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toUpperCase()
+    .replace(/[^A-Z0-9-]+/g, "-");
+}
+
+const contar = (n: number) => (n === 1 ? "1 documento" : `${n} documentos`);
+
+type Props = { pasta: string; onFechar: () => void; onSalvo: () => void };
+
+export default function TelaCadastro({ pasta, onFechar, onSalvo }: Props) {
+  const [original, setOriginal] = useState<Cadastro | null>(null);
+  const [facetas, setFacetas] = useState<FacetaCadastro[]>([]);
+  const [tipos, setTipos] = useState<TipoCadastro[]>([]);
+  const [aba, setAba] = useState<"facetas" | "tipos">("facetas");
+  const [facetaSel, setFacetaSel] = useState<string | null>(null);
+  const [novoValor, setNovoValor] = useState("");
+  const [filtroTipos, setFiltroTipos] = useState("");
+  const [novoTipo, setNovoTipo] = useState({ codigo: "", nome: "", pasta: "" });
+  const [novaFaceta, setNovaFaceta] = useState<{ nome: string; tipo: TipoFaceta } | null>(null);
+  const [erro, setErro] = useState<string | null>(null);
+  const [mensagem, setMensagem] = useState<string | null>(null);
+  const [ocupado, setOcupado] = useState(false);
+
+  async function carregar() {
+    try {
+      const c = await invoke<Cadastro>("ler_cadastro", { pasta });
+      setOriginal(c);
+      setFacetas(structuredClone(c.facetas));
+      setTipos(structuredClone(c.tipos));
+      setFacetaSel((atual) =>
+        atual && c.facetas.some((f) => f.codigo === atual) ? atual : c.facetas[0]?.codigo ?? null,
+      );
+    } catch (e) {
+      setErro(String(e));
+    }
+  }
+
+  useEffect(() => {
+    carregar();
+  }, [pasta]);
+
+  const alterado = useMemo(
+    () =>
+      original !== null &&
+      (JSON.stringify(facetas) !== JSON.stringify(original.facetas) ||
+        JSON.stringify(tipos) !== JSON.stringify(original.tipos)),
+    [facetas, tipos, original],
+  );
+
+  const uso = (faceta: string, valor: string) => original?.uso[faceta]?.[valor] ?? 0;
+  const faceta = facetas.find((f) => f.codigo === facetaSel) ?? null;
+  const facetaExiste = (codigo: string) => original?.facetas.some((f) => f.codigo === codigo);
+  const tipoExiste = (codigo: string) => original?.tipos.some((t) => t.codigo === codigo);
+  const facetasDeData = facetas.filter((f) => f.tipo === "data" || f.tipo === "periodo");
+
+  function mudarFaceta(codigo: string, mudanca: Partial<FacetaCadastro>) {
+    setFacetas((lista) => lista.map((f) => (f.codigo === codigo ? { ...f, ...mudanca } : f)));
+  }
+
+  function mudarTipo(codigo: string, mudanca: Partial<TipoCadastro>) {
+    setTipos((lista) => lista.map((t) => (t.codigo === codigo ? { ...t, ...mudanca } : t)));
+  }
+
+  function incluirValor() {
+    if (!faceta) return;
+    const v = novoValor.trim();
+    if (!v) return;
+    const igual = (a: string) =>
+      a.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase() ===
+      v.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+    if (faceta.valores.some(igual)) {
+      setErro(`O valor "${v}" já está na lista.`);
+      return;
+    }
+    setErro(null);
+    mudarFaceta(faceta.codigo, { valores: [...faceta.valores, v] });
+    setNovoValor("");
+  }
+
+  async function excluirValor(indice: number) {
+    if (!faceta) return;
+    const valor = faceta.valores[indice];
+    const n = uso(faceta.codigo, valor);
+    if (n > 0) {
+      const ok = await ask(
+        `O valor "${valor}" aparece na ficha de ${contar(n)}.\n\n` +
+          "Excluí-lo da lista não altera nenhum arquivo, mas esses documentos podem passar a " +
+          "aparecer como fora do padrão. Excluir mesmo assim?",
+        { title: "K-Acervo", kind: "warning", okLabel: "Excluir valor", cancelLabel: "Cancelar" },
+      );
+      if (!ok) return;
+    }
+    mudarFaceta(faceta.codigo, { valores: faceta.valores.filter((_, i) => i !== indice) });
+  }
+
+  function moverValor(indice: number, passo: number) {
+    if (!faceta) return;
+    const destino = indice + passo;
+    if (destino < 0 || destino >= faceta.valores.length) return;
+    const valores = [...faceta.valores];
+    [valores[indice], valores[destino]] = [valores[destino], valores[indice]];
+    mudarFaceta(faceta.codigo, { valores });
+  }
+
+  function criarFaceta() {
+    if (!novaFaceta) return;
+    const nome = novaFaceta.nome.trim();
+    const codigo = codigoDeFaceta(nome);
+    if (!nome || !codigo) {
+      setErro("Dê um nome à faceta nova.");
+      return;
+    }
+    if (facetas.some((f) => f.codigo === codigo) || ["dossie", "tipo_documento", "referencia"].includes(codigo)) {
+      setErro(`Já existe uma faceta com o código "${codigo}". Escolha outro nome.`);
+      return;
+    }
+    setErro(null);
+    setFacetas((lista) => [
+      ...lista,
+      {
+        codigo,
+        nome,
+        tipo: novaFaceta.tipo,
+        valores: [],
+        multipla: false,
+        novos_valores: false,
+        descricao: "",
+      },
+    ]);
+    setFacetaSel(codigo);
+    setNovaFaceta(null);
+  }
+
+  async function excluirFaceta(f: FacetaCadastro) {
+    const n = Object.values(original?.uso[f.codigo] ?? {}).reduce((a, b) => a + b, 0);
+    const ok = await ask(
+      `Excluir a faceta "${f.nome}" do esquema?` +
+        (n ? `\n\nEla aparece na ficha de ${contar(n)}.` : "") +
+        "\n\nNenhum arquivo é alterado. A exclusão só é gravada quando você clicar em Salvar.",
+      { title: "K-Acervo", kind: "warning", okLabel: "Excluir faceta", cancelLabel: "Cancelar" },
+    );
+    if (!ok) return;
+    const resto = facetas.filter((x) => x.codigo !== f.codigo);
+    setFacetas(resto);
+    setFacetaSel(resto[0]?.codigo ?? null);
+  }
+
+  function incluirTipo() {
+    const codigo = codigoDeTipo(novoTipo.codigo.trim());
+    const nome = novoTipo.nome.trim();
+    const pastaDestino = novoTipo.pasta.trim();
+    if (!codigo || !nome || !pastaDestino) {
+      setErro("Preencha código, nome e pasta de destino do tipo de documento novo.");
+      return;
+    }
+    if (tipos.some((t) => t.codigo === codigo)) {
+      setErro(`Já existe o tipo de documento ${codigo}.`);
+      return;
+    }
+    setErro(null);
+    setTipos((lista) => [
+      ...lista,
+      {
+        codigo,
+        nome,
+        descricao: "",
+        destinos: [{ pasta: pastaDestino, condicao: "" }],
+        data_que_vale: "",
+        validade: "",
+      },
+    ]);
+    setNovoTipo({ codigo: "", nome: "", pasta: "" });
+    setFiltroTipos("");
+  }
+
+  async function excluirTipo(t: TipoCadastro) {
+    const n = uso("tipo_documento", t.codigo);
+    const ok = await ask(
+      `Excluir o tipo de documento ${t.codigo} (${t.nome}) do esquema?` +
+        (n ? `\n\nHá ${contar(n)} deste tipo no catálogo; eles passarão a aparecer como fora do padrão.` : "") +
+        "\n\nNenhum arquivo é alterado. A exclusão só é gravada quando você clicar em Salvar.",
+      { title: "K-Acervo", kind: "warning", okLabel: "Excluir tipo", cancelLabel: "Cancelar" },
+    );
+    if (ok) setTipos((lista) => lista.filter((x) => x.codigo !== t.codigo));
+  }
+
+  async function salvar() {
+    if (!original) return;
+    setErro(null);
+    setMensagem(null);
+    setOcupado(true);
+    try {
+      const cadastro = { facetas, tipos };
+      const args = { pasta, versao: original.versao, cadastro };
+      const previa = await invoke<string[]>("salvar_cadastro", { ...args, soPrevia: true });
+      if (previa.length === 0) {
+        setMensagem("Nada a salvar: o esquema já está assim.");
+        return;
+      }
+      const lista = previa.slice(0, 15).map((m) => `• ${m}`).join("\n");
+      const resto = previa.length > 15 ? `\n… e mais ${previa.length - 15}` : "";
+      const ok = await ask(
+        `Gravar ${previa.length === 1 ? "esta alteração" : `estas ${previa.length} alterações`} ` +
+          `no arquivo de esquema?\n\n${lista}${resto}\n\n` +
+          "Nenhum documento é movido ou renomeado: só as fichas são refeitas. " +
+          "A versão anterior fica guardada para desfazer.",
+        { title: "K-Acervo", kind: "info", okLabel: "Gravar", cancelLabel: "Cancelar" },
+      );
+      if (!ok) return;
+      await invoke<string[]>("salvar_cadastro", { ...args, soPrevia: false });
+      setMensagem("Esquema gravado. As fichas foram refeitas.");
+      await carregar();
+      onSalvo();
+    } catch (e) {
+      setErro(String(e));
+    } finally {
+      setOcupado(false);
+    }
+  }
+
+  async function descartar() {
+    const ok = await ask("Descartar as alterações que ainda não foram salvas?", {
+      title: "K-Acervo",
+      kind: "warning",
+      okLabel: "Descartar",
+      cancelLabel: "Continuar editando",
+    });
+    if (ok && original) {
+      setFacetas(structuredClone(original.facetas));
+      setTipos(structuredClone(original.tipos));
+      setErro(null);
+    }
+  }
+
+  async function desfazerGravacao() {
+    const ok = await ask(
+      "Voltar o esquema para como estava antes da última gravação feita nesta tela?\n\n" +
+        "Nenhum documento é movido ou renomeado: só as fichas são refeitas.",
+      { title: "K-Acervo", kind: "warning", okLabel: "Desfazer", cancelLabel: "Cancelar" },
+    );
+    if (!ok) return;
+    setErro(null);
+    try {
+      await invoke("desfazer_cadastro", { pasta });
+      setMensagem("Última gravação desfeita. As fichas foram refeitas.");
+      await carregar();
+      onSalvo();
+    } catch (e) {
+      setErro(String(e));
+    }
+  }
+
+  async function fechar() {
+    if (alterado) {
+      const ok = await ask("Há alterações não salvas. Fechar e descartá-las?", {
+        title: "K-Acervo",
+        kind: "warning",
+        okLabel: "Fechar sem salvar",
+        cancelLabel: "Continuar editando",
+      });
+      if (!ok) return;
+    }
+    onFechar();
+  }
+
+  const filtro = filtroTipos
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+  const tiposVisiveis = tipos.filter(
+    (t) =>
+      !filtro ||
+      `${t.codigo} ${t.nome} ${t.destinos.map((d) => d.pasta).join(" ")}`
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .toLowerCase()
+        .includes(filtro),
+  );
+
+  return (
+    <div className="cadastro-fundo">
+      <div className="cadastro">
+        <header className="cadastro-topo">
+          <div>
+            <h2>Cadastro do esquema{original ? ` — ${original.acervo}` : ""}</h2>
+            <span className="caminho">{pasta}</span>
+          </div>
+          <button className="discreto" onClick={fechar}>Fechar</button>
+        </header>
+
+        <nav className="abas">
+          <button className={aba === "facetas" ? "ativa" : ""} onClick={() => setAba("facetas")}>
+            Facetas ({facetas.length})
+          </button>
+          <button className={aba === "tipos" ? "ativa" : ""} onClick={() => setAba("tipos")}>
+            Tipos de documento ({tipos.length})
+          </button>
+        </nav>
+
+        <div className="cadastro-corpo">
+          {!original && !erro && <p className="vazio">Lendo o esquema…</p>}
+
+          {original && aba === "facetas" && (
+            <div className="facetas-grade">
+              <aside className="facetas-lista">
+                <ul>
+                  {facetas.map((f) => (
+                    <li
+                      key={f.codigo}
+                      className={f.codigo === facetaSel ? "selecionada" : ""}
+                      onClick={() => setFacetaSel(f.codigo)}
+                    >
+                      <strong>{f.nome}</strong>
+                      <small>
+                        {nomeTipoFaceta(f.tipo)}
+                        {temLista(f.tipo) &&
+                          ` · ${f.valores.length} ${f.valores.length === 1 ? "valor" : "valores"}`}
+                        {!facetaExiste(f.codigo) && " · nova"}
+                      </small>
+                    </li>
+                  ))}
+                </ul>
+                {novaFaceta ? (
+                  <div className="nova-faceta">
+                    <input
+                      autoFocus
+                      placeholder="Nome da faceta"
+                      value={novaFaceta.nome}
+                      onChange={(e) => setNovaFaceta({ ...novaFaceta, nome: e.target.value })}
+                      onKeyDown={(e) => e.key === "Enter" && criarFaceta()}
+                    />
+                    <select
+                      value={novaFaceta.tipo}
+                      onChange={(e) =>
+                        setNovaFaceta({ ...novaFaceta, tipo: e.target.value as TipoFaceta })
+                      }
+                    >
+                      {TIPOS_FACETA.map((t) => (
+                        <option key={t.codigo} value={t.codigo}>{t.nome}</option>
+                      ))}
+                    </select>
+                    <div className="acoes">
+                      <button onClick={criarFaceta}>Incluir</button>
+                      <button className="discreto" onClick={() => setNovaFaceta(null)}>
+                        Cancelar
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <button
+                    className="secundario"
+                    onClick={() => setNovaFaceta({ nome: "", tipo: "lista" })}
+                  >
+                    + Nova faceta
+                  </button>
+                )}
+              </aside>
+
+              {faceta && (
+                <section className="faceta-detalhe">
+                  <label>
+                    Nome
+                    <input
+                      value={faceta.nome}
+                      onChange={(e) => mudarFaceta(faceta.codigo, { nome: e.target.value })}
+                    />
+                  </label>
+                  <p className="dica">
+                    Código no arquivo: <code>{faceta.codigo}</code> · Tipo:{" "}
+                    {nomeTipoFaceta(faceta.tipo)}
+                  </p>
+                  <label>
+                    Descrição
+                    <textarea
+                      rows={2}
+                      value={faceta.descricao}
+                      onChange={(e) => mudarFaceta(faceta.codigo, { descricao: e.target.value })}
+                    />
+                  </label>
+
+                  {temLista(faceta.tipo) ? (
+                    <>
+                      <div className="opcoes">
+                        <label className="marcar">
+                          <input
+                            type="checkbox"
+                            checked={faceta.multipla}
+                            onChange={(e) => mudarFaceta(faceta.codigo, { multipla: e.target.checked })}
+                          />
+                          Aceita vários valores no mesmo documento
+                        </label>
+                        <label className="marcar">
+                          <input
+                            type="checkbox"
+                            checked={faceta.novos_valores}
+                            onChange={(e) =>
+                              mudarFaceta(faceta.codigo, { novos_valores: e.target.checked })
+                            }
+                          />
+                          Aceita valores fora da lista
+                        </label>
+                      </div>
+                      <h3>Valores ({faceta.valores.length})</h3>
+                      {faceta.tipo === "hierarquica" && (
+                        <p className="dica">
+                          Use " &gt; " para os níveis. Ex.: Tributário &gt; Consumo &gt; IBS/CBS
+                        </p>
+                      )}
+                      {faceta.valores.length === 0 && (
+                        <p className="vazio">Nenhum valor na lista ainda.</p>
+                      )}
+                      <ol className="valores">
+                        {faceta.valores.map((v, i) => (
+                          <li key={i}>
+                            <input
+                              value={v}
+                              onChange={(e) => {
+                                const valores = [...faceta.valores];
+                                valores[i] = e.target.value;
+                                mudarFaceta(faceta.codigo, { valores });
+                              }}
+                            />
+                            <span className="uso">
+                              {uso(faceta.codigo, v) ? contar(uso(faceta.codigo, v)) : ""}
+                            </span>
+                            <button className="discreto" title="Subir" onClick={() => moverValor(i, -1)}>↑</button>
+                            <button className="discreto" title="Descer" onClick={() => moverValor(i, 1)}>↓</button>
+                            <button className="discreto" onClick={() => excluirValor(i)}>Excluir</button>
+                          </li>
+                        ))}
+                      </ol>
+                      <div className="incluir-valor">
+                        <input
+                          placeholder="Novo valor"
+                          value={novoValor}
+                          onChange={(e) => setNovoValor(e.target.value)}
+                          onKeyDown={(e) => e.key === "Enter" && incluirValor()}
+                        />
+                        <button onClick={incluirValor}>Incluir valor</button>
+                      </div>
+                    </>
+                  ) : (
+                    <p className="dica">
+                      Faceta sem lista: o valor é livre, lido do nome do arquivo ou digitado na ficha.
+                    </p>
+                  )}
+
+                  <div className="perigo">
+                    <button className="discreto" onClick={() => excluirFaceta(faceta)}>
+                      Excluir esta faceta…
+                    </button>
+                  </div>
+                </section>
+              )}
+            </div>
+          )}
+
+          {original && aba === "tipos" && (
+            <div className="tipos">
+              <div className="titulo-linha">
+                <input
+                  className="filtro"
+                  placeholder="Filtrar por código, nome ou pasta"
+                  value={filtroTipos}
+                  onChange={(e) => setFiltroTipos(e.target.value)}
+                />
+                <p className="dica">
+                  Pastas relativas ao dossiê. <code>{"{AAAA}"}</code> = pasta de ano,{" "}
+                  <code>{"{AAAA-MM}"}</code> = pasta de mês, <code>{"{*}"}</code> = qualquer
+                  pasta, <code>**</code> = qualquer quantidade de pastas.
+                </p>
+              </div>
+              <table className="tabela-tipos">
+                <thead>
+                  <tr>
+                    <th>Código</th>
+                    <th>Nome</th>
+                    <th>Pasta de destino</th>
+                    <th>Data que vale</th>
+                    <th>Validade</th>
+                    <th>Documentos</th>
+                    <th></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {tiposVisiveis.map((t) => (
+                    <tr key={t.codigo}>
+                      <td className="codigo">
+                        {t.codigo}
+                        {!tipoExiste(t.codigo) && <small> nova</small>}
+                      </td>
+                      <td>
+                        <input
+                          value={t.nome}
+                          onChange={(e) => mudarTipo(t.codigo, { nome: e.target.value })}
+                        />
+                      </td>
+                      <td>
+                        {t.destinos.map((d, i) => (
+                          <div key={i} className="destino">
+                            <input
+                              value={d.pasta}
+                              onChange={(e) => {
+                                const destinos = t.destinos.map((x, j) =>
+                                  j === i ? { ...x, pasta: e.target.value } : x,
+                                );
+                                mudarTipo(t.codigo, { destinos });
+                              }}
+                            />
+                            {t.destinos.length > 1 && (
+                              <small>{d.condicao ? `quando ${d.condicao}` : "demais casos"}</small>
+                            )}
+                          </div>
+                        ))}
+                      </td>
+                      <td>
+                        <select
+                          value={t.data_que_vale}
+                          onChange={(e) => mudarTipo(t.codigo, { data_que_vale: e.target.value })}
+                        >
+                          <option value="">Padrão</option>
+                          {facetasDeData.map((f) => (
+                            <option key={f.codigo} value={f.codigo}>{f.nome}</option>
+                          ))}
+                        </select>
+                      </td>
+                      <td>
+                        <input
+                          className="curto"
+                          placeholder="em aberto"
+                          value={t.validade}
+                          onChange={(e) => mudarTipo(t.codigo, { validade: e.target.value })}
+                        />
+                      </td>
+                      <td className="numero">{uso("tipo_documento", t.codigo) || ""}</td>
+                      <td>
+                        <button className="discreto" onClick={() => excluirTipo(t)}>Excluir</button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+
+              <h3>Incluir tipo de documento</h3>
+              <div className="novo-tipo">
+                <input
+                  placeholder="Código (ex.: ALVARA-BOMBEIROS)"
+                  value={novoTipo.codigo}
+                  onChange={(e) => setNovoTipo({ ...novoTipo, codigo: codigoDeTipo(e.target.value) })}
+                />
+                <input
+                  placeholder="Nome"
+                  value={novoTipo.nome}
+                  onChange={(e) => setNovoTipo({ ...novoTipo, nome: e.target.value })}
+                />
+                <input
+                  placeholder="Pasta de destino (ex.: 00_PERMANENTE\05_ALVARAS-LICENCAS)"
+                  value={novoTipo.pasta}
+                  onChange={(e) => setNovoTipo({ ...novoTipo, pasta: e.target.value })}
+                  onKeyDown={(e) => e.key === "Enter" && incluirTipo()}
+                />
+                <button onClick={incluirTipo}>Incluir</button>
+              </div>
+              <p className="dica">
+                O código entra no nome dos arquivos: use maiúsculas, números e "-" (sem "_").
+              </p>
+            </div>
+          )}
+        </div>
+
+        <footer className="cadastro-rodape">
+          <div className="mensagens">
+            {erro && <pre className="erro">{erro}</pre>}
+            {!erro && mensagem && <span className="ok-texto">{mensagem}</span>}
+            {!erro && !mensagem && alterado && <span>Há alterações não salvas.</span>}
+          </div>
+          <div className="acoes">
+            {original && original.copias_anteriores > 0 && !alterado && (
+              <button className="secundario" onClick={desfazerGravacao}>
+                Desfazer última gravação
+              </button>
+            )}
+            <button className="secundario" onClick={descartar} disabled={!alterado}>
+              Descartar alterações
+            </button>
+            <button onClick={salvar} disabled={!alterado || ocupado}>
+              Salvar…
+            </button>
+          </div>
+        </footer>
+      </div>
+    </div>
+  );
+}

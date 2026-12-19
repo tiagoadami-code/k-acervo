@@ -227,6 +227,7 @@ Cada fase só começa quando a anterior está em uso real. **Comece pela Fase 1 
 | Facetas "espécie" e "grupo" de Clientes PJ | Valores definidos pelo dono numa tela de cadastro (Passo 4b) | O dono prefere definir pelo app |
 | Biblioteca: faceta "Título / assunto" | Incluída | Necessária para a regra de nome |
 | Ficha na Fase 1 | Preenchida automaticamente pelo caminho e pelo nome (regra de nome lida ao contrário), mais edição manual; valores manuais nunca são sobrescritos | Sem classificação pelo conteúdo antes da Fase 2 |
+| Tela de cadastro do esquema (Passo 4b) | Edita facetas, valores e tipos de documento e grava no próprio `k-acervo.esquema.toml`, mantendo comentários e formato (biblioteca `toml_edit`); mostra a prévia e pede confirmação; guarda a versão anterior em `%APPDATA%\br.com.tadami.kacervo\esquemas_anteriores` para desfazer | O dono define espécie, grupo e demais valores sem editar o arquivo à mão |
 | Formato dos esquemas | TOML, um arquivo por acervo | Legível, editável à mão e aceita comentários |
 | Tecnologia das telas | React + TypeScript (com Vite) | Ecossistema amplo: listas longas, divisórias, pré-visualização de PDF |
 | Acesso ao catálogo | `rusqlite` (SQLite embutido, com FTS5) | Simples, sem servidor, busca de texto completo pronta |

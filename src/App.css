@@ -307,3 +307,281 @@ select {
   color: #7b8794;
   margin-top: 0.15rem;
 }
+
+/* ---------- Cadastro do esquema ---------- */
+
+button.pequeno {
+  padding: 0.1rem 0.45rem;
+  font-size: 0.8rem;
+}
+
+input,
+select,
+textarea {
+  font: inherit;
+  padding: 0.35rem 0.5rem;
+  border: 1px solid #cbd2d9;
+  border-radius: 5px;
+  background: #fff;
+  color: inherit;
+  box-sizing: border-box;
+}
+
+.cadastro-fundo {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 30, 50, 0.45);
+  display: flex;
+  padding: 1.5rem;
+  z-index: 10;
+}
+
+.cadastro {
+  flex: 1;
+  background: #fff;
+  border-radius: 10px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.25);
+}
+
+.cadastro-topo {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  padding: 1rem 1.25rem 0.5rem;
+}
+
+.cadastro-topo h2 {
+  margin: 0 0 0.2rem;
+  font-size: 1.1rem;
+}
+
+.abas {
+  display: flex;
+  gap: 0.25rem;
+  padding: 0 1.25rem;
+  border-bottom: 1px solid #d9e2ec;
+}
+
+.abas button {
+  background: none;
+  color: #52606d;
+  border: none;
+  border-bottom: 3px solid transparent;
+  border-radius: 0;
+  padding: 0.5rem 0.9rem;
+}
+
+.abas button.ativa {
+  color: #1d4e89;
+  border-bottom-color: #1d4e89;
+  font-weight: 600;
+}
+
+.cadastro-corpo {
+  flex: 1;
+  overflow: auto;
+  padding: 1rem 1.25rem;
+}
+
+.cadastro-rodape {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.75rem 1.25rem;
+  border-top: 1px solid #d9e2ec;
+  background: #f8fafc;
+}
+
+.cadastro-rodape .mensagens {
+  flex: 1;
+  color: #52606d;
+}
+
+.cadastro-rodape .erro {
+  margin: 0;
+  white-space: pre-wrap;
+  font-family: inherit;
+}
+
+.ok-texto {
+  color: #1e7b34;
+}
+
+.dica {
+  color: #7b8794;
+  font-size: 0.85rem;
+  margin: 0.25rem 0;
+}
+
+code {
+  font-family: Consolas, monospace;
+  background: #eef2f6;
+  padding: 0 0.25rem;
+  border-radius: 3px;
+}
+
+.facetas-grade {
+  display: grid;
+  grid-template-columns: 260px 1fr;
+  gap: 1.25rem;
+  align-items: start;
+}
+
+.facetas-lista ul {
+  list-style: none;
+  margin: 0 0 0.75rem;
+  padding: 0;
+  border: 1px solid #d9e2ec;
+  border-radius: 6px;
+}
+
+.facetas-lista li {
+  padding: 0.45rem 0.7rem;
+  border-bottom: 1px solid #eef2f6;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+}
+
+.facetas-lista li:last-child {
+  border-bottom: none;
+}
+
+.facetas-lista li small {
+  color: #7b8794;
+}
+
+.facetas-lista li.selecionada {
+  background: #e8f0fb;
+}
+
+.nova-faceta {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.faceta-detalhe {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  max-width: 720px;
+}
+
+.faceta-detalhe label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  font-weight: 600;
+}
+
+.faceta-detalhe label.marcar {
+  flex-direction: row;
+  align-items: center;
+  font-weight: normal;
+  gap: 0.4rem;
+}
+
+.faceta-detalhe h3 {
+  margin: 0.5rem 0 0;
+}
+
+.opcoes {
+  display: flex;
+  gap: 1.5rem;
+  flex-wrap: wrap;
+}
+
+.valores {
+  margin: 0;
+  padding-left: 1.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.valores li > * {
+  vertical-align: middle;
+}
+
+.valores input {
+  width: 22rem;
+}
+
+.valores .uso {
+  display: inline-block;
+  width: 8rem;
+  padding-left: 0.5rem;
+  color: #7b8794;
+  font-size: 0.85rem;
+}
+
+.valores button {
+  padding: 0.2rem 0.5rem;
+}
+
+.incluir-valor,
+.novo-tipo {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.incluir-valor input {
+  width: 22rem;
+}
+
+.perigo {
+  margin-top: 1rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid #eef2f6;
+}
+
+.tipos .filtro {
+  width: 22rem;
+}
+
+.tabela-tipos input {
+  width: 100%;
+}
+
+.tabela-tipos input.curto {
+  width: 8rem;
+}
+
+.tabela-tipos td {
+  vertical-align: top;
+}
+
+.tabela-tipos td.codigo {
+  font-family: Consolas, monospace;
+  white-space: nowrap;
+  padding-top: 0.5rem;
+}
+
+.tabela-tipos td.codigo small {
+  color: #1e7b34;
+}
+
+.tabela-tipos .destino + .destino {
+  margin-top: 0.3rem;
+}
+
+.tabela-tipos .destino small {
+  color: #7b8794;
+}
+
+.novo-tipo input:nth-child(1) {
+  width: 16rem;
+}
+
+.novo-tipo input:nth-child(2) {
+  width: 18rem;
+}
+
+.novo-tipo input:nth-child(3) {
+  flex: 1;
+}

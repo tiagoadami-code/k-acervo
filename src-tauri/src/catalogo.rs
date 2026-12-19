@@ -183,6 +183,30 @@ pub fn contagem_situacoes(
     linhas.collect()
 }
 
+/// Documentos presentes por faceta e valor da ficha (faceta → valor → quantidade).
+pub fn contagem_valores(
+    conn: &Connection,
+    prefixo: &str,
+) -> rusqlite::Result<std::collections::BTreeMap<String, std::collections::BTreeMap<String, i64>>> {
+    let mut st = conn.prepare(
+        "SELECT f.faceta, f.valor, count(DISTINCT f.documento_id)
+           FROM ficha f JOIN documento d ON d.id = f.documento_id
+          WHERE d.ausente_desde IS NULL AND substr(d.caminho, 1, ?1) = ?2
+          GROUP BY f.faceta, f.valor",
+    )?;
+    let linhas = st.query_map(
+        rusqlite::params![prefixo.chars().count() as i64, prefixo],
+        |l| Ok((l.get::<_, String>(0)?, l.get::<_, String>(1)?, l.get::<_, i64>(2)?)),
+    )?;
+    let mut mapa: std::collections::BTreeMap<String, std::collections::BTreeMap<String, i64>> =
+        Default::default();
+    for linha in linhas {
+        let (faceta, valor, n) = linha?;
+        mapa.entry(faceta).or_default().insert(valor, n);
+    }
+    Ok(mapa)
+}
+
 pub fn pastas_vigiadas(conn: &Connection) -> rusqlite::Result<Vec<String>> {
     let mut st = conn.prepare("SELECT caminho FROM pasta_vigiada ORDER BY caminho")?;
     let linhas = st.query_map([], |l| l.get(0))?;

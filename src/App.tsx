@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { ask, open } from "@tauri-apps/plugin-dialog";
+import TelaCadastro from "./Cadastro";
 import "./App.css";
 
 type InfoCatalogo = { arquivo: string; total_documentos: number };
@@ -106,6 +107,7 @@ function App() {
   const [modeloEscolhido, setModeloEscolhido] = useState("");
   const [filtroSituacao, setFiltroSituacao] = useState<string>("");
   const [rotulos, setRotulos] = useState<Rotulos | null>(null);
+  const [cadastroDe, setCadastroDe] = useState<string | null>(null);
 
   // A pasta e o filtro selecionados também são lidos dentro do aviso do vigia.
   const selecionadaRef = useRef<string | null>(null);
@@ -283,7 +285,14 @@ function App() {
                     <td>
                       {p.acervo && (
                         <>
-                          <strong>{p.acervo}</strong>
+                          <strong>{p.acervo}</strong>{" "}
+                          <button
+                            className="discreto pequeno"
+                            title="Facetas e tipos de documento deste acervo"
+                            onClick={() => setCadastroDe(p.caminho)}
+                          >
+                            Cadastro…
+                          </button>
                           <div className="contagens">
                             {SITUACOES.filter((s) => p.situacoes[s.codigo]).map((s) => (
                               <button
@@ -516,6 +525,17 @@ function App() {
           </section>
         )}
       </main>
+
+      {cadastroDe && (
+        <TelaCadastro
+          pasta={cadastroDe}
+          onFechar={() => setCadastroDe(null)}
+          onSalvo={() => {
+            atualizarListas();
+            if (selecionadaRef.current === cadastroDe) carregarDocumentos(cadastroDe);
+          }}
+        />
+      )}
 
       <footer className="rodape">
         {info
