@@ -156,3 +156,90 @@ tr.ausente td {
   background: #e4e7eb;
   word-break: break-all;
 }
+
+.titulo-linha {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.titulo-linha h2 {
+  margin: 0;
+}
+
+.vazio {
+  color: #7b8794;
+  font-style: italic;
+}
+
+.pastas td {
+  vertical-align: middle;
+}
+
+.pastas tr.selecionada td {
+  background: #f0f4fa;
+}
+
+.botoes {
+  white-space: nowrap;
+  text-align: right;
+}
+
+.botoes button {
+  margin-left: 0.35rem;
+  padding: 0.3rem 0.6rem;
+  font-size: 0.85rem;
+}
+
+button.discreto {
+  background: transparent;
+  border-color: transparent;
+  color: #b42318;
+}
+
+.selo {
+  font-size: 0.8rem;
+  padding: 0.1rem 0.5rem;
+  border-radius: 999px;
+  background: #e4e7eb;
+  color: #52606d;
+  white-space: nowrap;
+}
+
+.selo.ok {
+  background: #e3f6ec;
+  color: #1b7a46;
+}
+
+.selo.falha {
+  background: #fdecea;
+  color: #b42318;
+}
+
+.atividades {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 14rem;
+  overflow-y: auto;
+}
+
+.atividades li {
+  padding: 0.35rem 0;
+  border-bottom: 1px solid #eef2f6;
+}
+
+.atividades li.erro {
+  color: #b42318;
+}
+
+.hora {
+  font-variant-numeric: tabular-nums;
+  color: #7b8794;
+  margin-right: 0.35rem;
+}
+
+.pastas td.caminho {
+  display: table-cell;
+}

@@ -1,6 +1,6 @@
 [package]
 name = "k-acervo"
-version = "0.1.0"
+version = "0.3.0"
 description = "K-Acervo: catálogo, classificação e busca de documentos"
 authors = ["Tiago Adami"]
 edition = "2024"
@@ -23,6 +23,7 @@ rusqlite = { version = "0.44.0", features = ["bundled"] }
 sha2 = "0.11.3"
 walkdir = "3.1.1"
 tauri-plugin-dialog = "2"
+notify = "9.0.1"
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

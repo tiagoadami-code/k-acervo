@@ -2,6 +2,7 @@
 
 mod catalogo;
 mod varredura;
+mod vigia;
 
 use rusqlite::Connection;
 use serde::Serialize;
@@ -14,6 +15,16 @@ use tauri::{Emitter, Manager, State};
 struct Estado {
     conn: Arc<Mutex<Connection>>,
     arquivo: PathBuf,
+    vigia: vigia::Vigia,
+}
+
+#[derive(Serialize)]
+struct PastaVigiada {
+    caminho: String,
+    total_documentos: i64,
+    /// "vigiando", "erro" ou "parada".
+    situacao: &'static str,
+    erro: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -35,6 +46,68 @@ fn info_catalogo(estado: State<'_, Estado>) -> Result<InfoCatalogo, String> {
         arquivo: estado.arquivo.display().to_string(),
         total_documentos: catalogo::total_documentos(&conn).map_err(|e| e.to_string())?,
     })
+}
+
+#[tauri::command]
+fn listar_pastas_vigiadas(estado: State<'_, Estado>) -> Result<Vec<PastaVigiada>, String> {
+    let conn = estado.conn.lock().map_err(|e| e.to_string())?;
+    let pastas = catalogo::pastas_vigiadas(&conn).map_err(|e| e.to_string())?;
+    pastas
+        .into_iter()
+        .map(|caminho| {
+            let total = catalogo::total_na_pasta(&conn, &varredura::prefixo_da_pasta(&caminho))
+                .map_err(|e| e.to_string())?;
+            let (situacao, erro) = match estado.vigia.situacao(std::path::Path::new(&caminho)) {
+                Some(None) => ("vigiando", None),
+                Some(Some(e)) => ("erro", Some(e)),
+                None => ("parada", None),
+            };
+            Ok(PastaVigiada { caminho, total_documentos: total, situacao, erro })
+        })
+        .collect()
+}
+
+/// Inclui uma pasta na lista de vigiadas, começa a vigiá-la e faz a primeira varredura.
+#[tauri::command]
+async fn adicionar_pasta(
+    app: tauri::AppHandle,
+    estado: State<'_, Estado>,
+    pasta: String,
+) -> Result<varredura::Resumo, String> {
+    let nova = std::path::absolute(&pasta).map_err(|e| e.to_string())?;
+    if !nova.is_dir() {
+        return Err(format!("A pasta não existe: {}", nova.display()));
+    }
+    let nova_txt = nova.to_str().ok_or("Nome de pasta inválido")?.to_string();
+    {
+        let conn = estado.conn.lock().map_err(|e| e.to_string())?;
+        for existente in catalogo::pastas_vigiadas(&conn).map_err(|e| e.to_string())? {
+            let existente_p = std::path::Path::new(&existente);
+            if nova == existente_p {
+                return Err("Esta pasta já está sendo vigiada.".into());
+            }
+            if nova.starts_with(existente_p) {
+                return Err(format!("Esta pasta já está dentro de uma pasta vigiada: {existente}"));
+            }
+            if existente_p.starts_with(&nova) {
+                return Err(format!(
+                    "Esta pasta contém uma pasta já vigiada ({existente}). \
+                     Pare de vigiar aquela antes de incluir esta."
+                ));
+            }
+        }
+        catalogo::adicionar_pasta_vigiada(&conn, &nova_txt).map_err(|e| e.to_string())?;
+    }
+    // Vigiar antes de varrer: o que mudar durante a varredura gera uma atualização depois.
+    let _ = estado.vigia.vigiar(&nova);
+    varrer_pasta(app, estado, nova_txt).await
+}
+
+#[tauri::command]
+fn remover_pasta(estado: State<'_, Estado>, pasta: String) -> Result<(), String> {
+    estado.vigia.parar(std::path::Path::new(&pasta));
+    let conn = estado.conn.lock().map_err(|e| e.to_string())?;
+    catalogo::remover_pasta_vigiada(&conn, &pasta).map_err(|e| e.to_string())
 }
 
 /// Varre a pasta em segundo plano, enviando o andamento à tela pelo evento "varredura-progresso".
@@ -81,13 +154,30 @@ pub fn run() {
             let pasta_dados = app.path().app_data_dir()?;
             std::fs::create_dir_all(&pasta_dados)?;
             let arquivo = pasta_dados.join("catalogo.db");
-            let conn = catalogo::abrir(&arquivo)?;
-            app.manage(Estado { conn: Arc::new(Mutex::new(conn)), arquivo });
+            let conn = Arc::new(Mutex::new(catalogo::abrir(&arquivo)?));
+
+            let app_vigia = app.handle().clone();
+            let vigia = vigia::Vigia::iniciar(conn.clone(), move |atualizacao| {
+                let _ = app_vigia.emit("catalogo-atualizado", atualizacao);
+            })?;
+            // Ao abrir: vigiar cada pasta e varrê-la inteira, para captar o que mudou
+            // enquanto o app estava fechado.
+            let pastas = catalogo::pastas_vigiadas(&conn.lock().expect("catálogo"))?;
+            for pasta in pastas {
+                let caminho = PathBuf::from(&pasta);
+                if vigia.vigiar(&caminho).is_ok() {
+                    vigia.varrer_completa(&caminho);
+                }
+            }
+            app.manage(Estado { conn, arquivo, vigia });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             versao_app,
             info_catalogo,
+            listar_pastas_vigiadas,
+            adicionar_pasta,
+            remover_pasta,
             varrer_pasta,
             listar_documentos
         ])

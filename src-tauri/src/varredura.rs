@@ -14,7 +14,7 @@
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::{File, Metadata};
 use std::io::Read;
 use std::path::{MAIN_SEPARATOR, Path, PathBuf};
@@ -72,6 +72,19 @@ struct Candidato {
 pub fn varrer(
     conn: &mut Connection,
     pasta: &Path,
+    progresso: impl FnMut(&Progresso),
+) -> Result<Resumo, String> {
+    varrer_partes(conn, pasta, &[], progresso)
+}
+
+/// Como [`varrer`], mas só percorre as subpastas `partes` de `pasta` (usado pelo vigia de
+/// pastas, que sabe onde houve mudança). Lista vazia = a pasta inteira. Uma parte que não
+/// existe mais (subpasta apagada ou renomeada) não é percorrida, mas os documentos dela são
+/// marcados como ausentes ou reencontrados em outro lugar pelo hash.
+pub fn varrer_partes(
+    conn: &mut Connection,
+    pasta: &Path,
+    partes: &[PathBuf],
     mut progresso: impl FnMut(&Progresso),
 ) -> Result<Resumo, String> {
     let raiz = std::path::absolute(pasta).map_err(|e| format!("Pasta inválida: {e}"))?;
@@ -83,6 +96,7 @@ pub fn varrer(
         .ok_or("O nome da pasta tem caracteres que o Windows não consegue representar.")?
         .to_string();
     let prefixo = prefixo_da_pasta(&raiz_txt);
+    let escopos = reduzir_escopos(&raiz, partes);
 
     let mut resumo = Resumo { pasta: raiz_txt.clone(), ..Default::default() };
     let tx = conn.transaction().map_err(erro_bd)?;
@@ -104,7 +118,11 @@ pub fn varrer(
             )
             .map_err(erro_bd)?;
 
-        for entrada in walkdir::WalkDir::new(&raiz).follow_links(false) {
+        for entrada in escopos
+            .iter()
+            .filter(|e| e.is_dir())
+            .flat_map(|e| walkdir::WalkDir::new(e).follow_links(false))
+        {
             let entrada = match entrada {
                 Ok(e) => e,
                 Err(e) => {
@@ -182,11 +200,14 @@ pub fn varrer(
         }
     }
 
-    // Documentos que sumiram: os desta pasta não vistos agora + os já marcados como ausentes.
-    let n_prefixo = prefixo.chars().count() as i64;
+    // Documentos que sumiram: os das partes percorridas não vistos agora + os já marcados
+    // como ausentes (em qualquer pasta).
     let mut sumidos: HashMap<String, Vec<i64>> = HashMap::new();
     let mut sumidos_desta_pasta: Vec<i64> = Vec::new();
-    {
+    let mut ja_vistos: HashSet<i64> = HashSet::new();
+    for escopo in &escopos {
+        let prefixo_escopo = prefixo_da_pasta(&escopo.to_string_lossy());
+        let n_prefixo = prefixo_escopo.chars().count() as i64;
         let mut st = tx
             .prepare(
                 "SELECT id, hash, ausente_desde IS NULL FROM documento
@@ -196,12 +217,15 @@ pub fn varrer(
             )
             .map_err(erro_bd)?;
         let linhas = st
-            .query_map(params![id_varredura, n_prefixo, prefixo], |l| {
+            .query_map(params![id_varredura, n_prefixo, prefixo_escopo], |l| {
                 Ok((l.get::<_, i64>(0)?, l.get::<_, String>(1)?, l.get::<_, bool>(2)?))
             })
             .map_err(erro_bd)?;
         for linha in linhas {
             let (id, hash, presente_ate_agora) = linha.map_err(erro_bd)?;
+            if !ja_vistos.insert(id) {
+                continue;
+            }
             if presente_ate_agora {
                 sumidos_desta_pasta.push(id);
             }
@@ -307,7 +331,31 @@ fn duplicados(conn: &Connection, prefixo: &str) -> rusqlite::Result<Vec<GrupoDup
     Ok(grupos)
 }
 
-fn deve_ignorar(nome: &str) -> bool {
+/// Normaliza as partes a varrer: só as que estão dentro de `raiz`, sem repetir uma parte que
+/// já está dentro de outra. Sem partes válidas, devolve a própria raiz.
+fn reduzir_escopos(raiz: &Path, partes: &[PathBuf]) -> Vec<PathBuf> {
+    let mut lista: Vec<PathBuf> = partes
+        .iter()
+        .filter_map(|p| std::path::absolute(p).ok())
+        .filter(|p| p.starts_with(raiz))
+        .collect();
+    lista.sort();
+    lista.dedup();
+    // Após ordenar, uma subpasta vem logo depois da pasta que a contém.
+    let mut reduzida: Vec<PathBuf> = Vec::new();
+    for p in lista {
+        if !reduzida.iter().any(|r| p.starts_with(r)) {
+            reduzida.push(p);
+        }
+    }
+    if reduzida.is_empty() || reduzida.iter().any(|p| p == raiz) {
+        vec![raiz.to_path_buf()]
+    } else {
+        reduzida
+    }
+}
+
+pub fn deve_ignorar(nome: &str) -> bool {
     let minusculo = nome.to_lowercase();
     NOMES_IGNORADOS.contains(&minusculo.as_str())
         || minusculo.starts_with("~$") // arquivo temporário do Office aberto
@@ -482,6 +530,51 @@ mod testes {
         let r = varrer_sem_progresso(&mut conn, dir.path());
         assert_eq!(r.duplicados.len(), 1);
         assert_eq!(r.duplicados[0].caminhos.len(), 2);
+    }
+
+    #[test]
+    fn varredura_parcial_reconhece_movimento_entre_subpastas() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("A");
+        let b = dir.path().join("B");
+        let c = dir.path().join("C");
+        for p in [&a, &b, &c] {
+            fs::create_dir_all(p).unwrap();
+        }
+        fs::write(a.join("doc.pdf"), "conteudo").unwrap();
+        fs::write(c.join("outro.pdf"), "outro").unwrap();
+        let mut conn = catalogo::abrir_em_memoria().unwrap();
+        varrer_sem_progresso(&mut conn, dir.path());
+        let id = id_de(&conn, &a.join("doc.pdf"));
+
+        fs::rename(a.join("doc.pdf"), b.join("doc.pdf")).unwrap();
+        fs::remove_file(c.join("outro.pdf")).unwrap();
+        // Só A e B: C não é percorrida, então "outro.pdf" ainda não fica ausente.
+        let r = varrer_partes(&mut conn, dir.path(), &[b.clone(), a.clone()], |_| {}).unwrap();
+        assert_eq!((r.movidos, r.novos, r.ausentes), (1, 0, 0));
+        assert_eq!(id_de(&conn, &b.join("doc.pdf")), id);
+    }
+
+    #[test]
+    fn subpasta_apagada_marca_documentos_ausentes() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("A");
+        fs::create_dir_all(&a).unwrap();
+        fs::write(a.join("doc.pdf"), "x").unwrap();
+        let mut conn = catalogo::abrir_em_memoria().unwrap();
+        varrer_sem_progresso(&mut conn, dir.path());
+        fs::remove_dir_all(&a).unwrap();
+        let r = varrer_partes(&mut conn, dir.path(), &[a.clone()], |_| {}).unwrap();
+        assert_eq!(r.ausentes, 1);
+    }
+
+    #[test]
+    fn escopos_reduzidos() {
+        let raiz = std::path::absolute("/tmp/raiz").unwrap();
+        let r = reduzir_escopos(&raiz, &[raiz.join("a/b"), raiz.join("a"), raiz.join("c")]);
+        assert_eq!(r, vec![raiz.join("a"), raiz.join("c")]);
+        assert_eq!(reduzir_escopos(&raiz, &[]), vec![raiz.clone()]);
+        assert_eq!(reduzir_escopos(&raiz, &[PathBuf::from("/outro")]), vec![raiz.clone()]);
     }
 
     #[test]

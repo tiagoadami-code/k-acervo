@@ -41,6 +41,14 @@ const MIGRACOES: &[&str] = &[
         erros         INTEGER NOT NULL DEFAULT 0
     );
     "#,
+    // 2 — pastas vigiadas: varridas ao abrir o app e acompanhadas pelo vigia de pastas.
+    r#"
+    CREATE TABLE pasta_vigiada (
+        id           INTEGER PRIMARY KEY,
+        caminho      TEXT NOT NULL UNIQUE,
+        adicionada_em TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    "#,
 ];
 
 /// Abre (ou cria) o catálogo no arquivo indicado e aplica as migrações pendentes.
@@ -115,6 +123,33 @@ pub fn listar_documentos(
     linhas.collect()
 }
 
+pub fn pastas_vigiadas(conn: &Connection) -> rusqlite::Result<Vec<String>> {
+    let mut st = conn.prepare("SELECT caminho FROM pasta_vigiada ORDER BY caminho")?;
+    let linhas = st.query_map([], |l| l.get(0))?;
+    linhas.collect()
+}
+
+pub fn adicionar_pasta_vigiada(conn: &Connection, caminho: &str) -> rusqlite::Result<()> {
+    conn.execute("INSERT OR IGNORE INTO pasta_vigiada (caminho) VALUES (?1)", [caminho])?;
+    Ok(())
+}
+
+/// Tira a pasta da lista de vigiadas. Os documentos dela continuam no catálogo.
+pub fn remover_pasta_vigiada(conn: &Connection, caminho: &str) -> rusqlite::Result<()> {
+    conn.execute("DELETE FROM pasta_vigiada WHERE caminho = ?1", [caminho])?;
+    Ok(())
+}
+
+/// Quantidade de documentos presentes dentro de uma pasta.
+pub fn total_na_pasta(conn: &Connection, prefixo: &str) -> rusqlite::Result<i64> {
+    conn.query_row(
+        "SELECT count(*) FROM documento
+          WHERE ausente_desde IS NULL AND substr(caminho, 1, ?1) = ?2",
+        rusqlite::params![prefixo.chars().count() as i64, prefixo],
+        |l| l.get(0),
+    )
+}
+
 #[cfg(test)]
 mod testes {
     use super::*;
@@ -130,5 +165,15 @@ mod testes {
         // Reabrir não deve reaplicar nada nem dar erro.
         let conn = abrir(&arq).unwrap();
         assert_eq!(total_documentos(&conn).unwrap(), 0);
+    }
+
+    #[test]
+    fn pastas_vigiadas_sem_repeticao() {
+        let conn = abrir_em_memoria().unwrap();
+        adicionar_pasta_vigiada(&conn, r"C:\Teste").unwrap();
+        adicionar_pasta_vigiada(&conn, r"C:\Teste").unwrap();
+        assert_eq!(pastas_vigiadas(&conn).unwrap(), vec![r"C:\Teste".to_string()]);
+        remover_pasta_vigiada(&conn, r"C:\Teste").unwrap();
+        assert!(pastas_vigiadas(&conn).unwrap().is_empty());
     }
 }
