@@ -58,6 +58,24 @@ pub struct TipoCadastro {
     pub validade: String,
 }
 
+/// Uma abreviação da busca (sigla = significado).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AbreviacaoCadastro {
+    pub sigla: String,
+    pub significado: String,
+}
+
+/// As abreviações que vêm nos modelos de esquema (sugeridas na tela), sem repetir.
+fn abreviacoes_sugeridas() -> Vec<AbreviacaoCadastro> {
+    let mut mapa = BTreeMap::new();
+    for (_, _, texto) in crate::esquema::MODELOS {
+        if let Ok(e) = EsquemaCompilado::de_texto(texto) {
+            mapa.extend(e.esquema.abreviacoes.clone());
+        }
+    }
+    mapa.into_iter().map(|(sigla, significado)| AbreviacaoCadastro { sigla, significado }).collect()
+}
+
 /// O que a tela recebe.
 #[derive(Debug, Clone, Serialize)]
 pub struct Cadastro {
@@ -66,6 +84,9 @@ pub struct Cadastro {
     pub versao: String,
     pub facetas: Vec<FacetaCadastro>,
     pub tipos: Vec<TipoCadastro>,
+    pub abreviacoes: Vec<AbreviacaoCadastro>,
+    /// Abreviações dos modelos, para incluir com um clique.
+    pub sugeridas: Vec<AbreviacaoCadastro>,
     /// Documentos por faceta e valor (faceta → valor → quantidade).
     pub uso: BTreeMap<String, BTreeMap<String, i64>>,
     /// Quantas cópias anteriores há para desfazer.
@@ -77,7 +98,11 @@ pub struct Cadastro {
 pub struct CadastroEditado {
     pub facetas: Vec<FacetaCadastro>,
     pub tipos: Vec<TipoCadastro>,
+    #[serde(default)]
+    pub abreviacoes: Vec<AbreviacaoCadastro>,
 }
+
+type Lido = (String, Vec<FacetaCadastro>, Vec<TipoCadastro>, Vec<AbreviacaoCadastro>);
 
 pub fn versao_do_texto(texto: &str) -> String {
     let h = Sha256::digest(texto.as_bytes());
@@ -93,7 +118,7 @@ fn ler_arquivo(raiz: &Path) -> Result<String, String> {
 }
 
 /// Facetas e tipos de documento do texto do esquema, como a tela os mostra.
-pub fn ler(texto: &str) -> Result<(String, Vec<FacetaCadastro>, Vec<TipoCadastro>), String> {
+pub fn ler(texto: &str) -> Result<Lido, String> {
     let compilado = EsquemaCompilado::de_texto(texto)?;
     let e: &Esquema = &compilado.esquema;
     let nome_faceta = |c: &str| {
@@ -140,18 +165,25 @@ pub fn ler(texto: &str) -> Result<(String, Vec<FacetaCadastro>, Vec<TipoCadastro
             }
         })
         .collect();
-    Ok((e.acervo.nome.clone(), facetas, tipos))
+    let abreviacoes = e
+        .abreviacoes
+        .iter()
+        .map(|(sigla, significado)| AbreviacaoCadastro { sigla: sigla.clone(), significado: significado.clone() })
+        .collect();
+    Ok((e.acervo.nome.clone(), facetas, tipos, abreviacoes))
 }
 
 /// Lê o cadastro da pasta do acervo (sem a contagem de uso, que vem do catálogo).
 pub fn ler_da_pasta(raiz: &Path, copias: &Path) -> Result<Cadastro, String> {
     let texto = ler_arquivo(raiz)?;
-    let (acervo, facetas, tipos) = ler(&texto)?;
+    let (acervo, facetas, tipos, abreviacoes) = ler(&texto)?;
     Ok(Cadastro {
         acervo,
         versao: versao_do_texto(&texto),
         facetas,
         tipos,
+        abreviacoes,
+        sugeridas: abreviacoes_sugeridas(),
         uso: BTreeMap::new(),
         copias_anteriores: copias_da_pasta(raiz, copias).len(),
     })
@@ -164,7 +196,7 @@ pub fn ler_da_pasta(raiz: &Path, copias: &Path) -> Result<Cadastro, String> {
 /// Aplica o cadastro editado ao texto do esquema. Devolve o texto novo e a lista de mudanças
 /// (vazia se nada mudou). O texto novo já foi validado.
 pub fn aplicar(texto: &str, novo: &CadastroEditado) -> Result<(String, Vec<String>), String> {
-    let (_, facetas_antes, tipos_antes) = ler(texto)?;
+    let (_, facetas_antes, tipos_antes, abreviacoes_antes) = ler(texto)?;
     let mut doc: DocumentMut =
         texto.parse().map_err(|e| format!("Erro no arquivo de esquema: {e}"))?;
     let mut mudancas: Vec<String> = Vec::new();
@@ -172,6 +204,7 @@ pub fn aplicar(texto: &str, novo: &CadastroEditado) -> Result<(String, Vec<Strin
 
     conferir_facetas(&novo.facetas, &mut erros);
     conferir_tipos(&novo.tipos, &mut erros);
+    conferir_abreviacoes(&novo.abreviacoes, &mut erros);
     if !erros.is_empty() {
         return Err(format!("Corrija antes de salvar:\n- {}", erros.join("\n- ")));
     }
@@ -295,6 +328,44 @@ pub fn aplicar(texto: &str, novo: &CadastroEditado) -> Result<(String, Vec<Strin
         }
     }
 
+    // ---- Abreviações ----
+    let mut nova_lista: Vec<AbreviacaoCadastro> = novo
+        .abreviacoes
+        .iter()
+        .map(|a| AbreviacaoCadastro { sigla: a.sigla.trim().into(), significado: a.significado.trim().into() })
+        .collect();
+    nova_lista.sort_by(|a, b| a.sigla.cmp(&b.sigla));
+    if nova_lista != abreviacoes_antes {
+        for a in &abreviacoes_antes {
+            match nova_lista.iter().find(|n| n.sigla == a.sigla) {
+                None => mudancas.push(format!("Abreviação excluída: {}", a.sigla)),
+                Some(n) if n.significado != a.significado => {
+                    mudancas.push(format!("Abreviação {}: \"{}\" → \"{}\"", a.sigla, a.significado, n.significado))
+                }
+                Some(_) => {}
+            }
+        }
+        for n in &nova_lista {
+            if !abreviacoes_antes.iter().any(|a| a.sigla == n.sigla) {
+                mudancas.push(format!("Abreviação nova: {} = {}", n.sigla, n.significado));
+            }
+        }
+        let existe = doc.get("abreviacoes").is_some_and(Item::is_table);
+        if !existe {
+            let mut t = Table::new();
+            t.decor_mut().set_prefix(
+                "\n# ---------- Abreviações da busca ----------\n\
+                 # Digitar um lado também procura o outro: \"LC 214\" acha \"Lei Complementar 214\".\n",
+            );
+            doc.insert("abreviacoes", Item::Table(t));
+        }
+        let t = doc["abreviacoes"].as_table_mut().expect("tabela de abreviações");
+        t.clear();
+        for n in &nova_lista {
+            t.insert(&n.sigla, toml_edit::value(n.significado.as_str()));
+        }
+    }
+
     // Mantém as quebras de linha do arquivo (o Bloco de Notas do Windows usa CRLF).
     let mut novo_texto = doc.to_string().replace("\r\n", "\n");
     if texto.contains("\r\n") {
@@ -373,6 +444,25 @@ fn conferir_tipos(tipos: &[TipoCadastro], erros: &mut Vec<String>) {
                 ));
             }
         }
+    }
+}
+
+fn conferir_abreviacoes(lista: &[AbreviacaoCadastro], erros: &mut Vec<String>) {
+    let mut vistas: Vec<String> = Vec::new();
+    for a in lista {
+        let sigla = a.sigla.trim();
+        if !sigla.chars().any(char::is_alphanumeric) {
+            erros.push(format!("Abreviação sem sigla (significado \"{}\")", a.significado));
+            continue;
+        }
+        if !a.significado.chars().any(char::is_alphanumeric) {
+            erros.push(format!("A abreviação {sigla} está sem significado"));
+        }
+        let chave = normalizar(sigla);
+        if vistas.contains(&chave) {
+            erros.push(format!("Abreviação repetida: {sigla}"));
+        }
+        vistas.push(chave);
     }
 }
 
@@ -625,8 +715,40 @@ mod testes {
 
     fn editado(texto: &str) -> CadastroEditado {
         let texto = &texto.replace("\r\n", "\n");
-        let (_, facetas, tipos) = ler(texto).unwrap();
-        CadastroEditado { facetas, tipos }
+        let (_, facetas, tipos, abreviacoes) = ler(texto).unwrap();
+        CadastroEditado { facetas, tipos, abreviacoes }
+    }
+
+    #[test]
+    fn edita_abreviacoes() {
+        let texto = &lf(MODELOS[1].2);
+        let mut e = editado(texto);
+        assert!(e.abreviacoes.iter().any(|a| a.sigla == "LC" && a.significado == "Lei Complementar"));
+        e.abreviacoes.retain(|a| a.sigla != "PL");
+        e.abreviacoes.iter_mut().find(|a| a.sigla == "RFB").unwrap().significado = "Receita Federal do Brasil".into();
+        e.abreviacoes.push(AbreviacaoCadastro { sigla: " DCTFWeb ".into(), significado: "Declaração de Débitos e Créditos".into() });
+        let (novo, mudancas) = aplicar(texto, &e).unwrap();
+        assert_eq!(mudancas.len(), 3, "{mudancas:?}");
+        assert!(mudancas.contains(&"Abreviação nova: DCTFWeb = Declaração de Débitos e Créditos".to_string()));
+        assert!(novo.contains("DCTFWeb = \"Declaração de Débitos e Créditos\""));
+        assert!(novo.contains("\"IBS/CBS\" = "), "sigla com / fica entre aspas");
+        assert!(!novo.contains("PL = "));
+        // O comentário antes da seção continua lá.
+        assert!(novo.contains("# ---------- Abreviações da busca ----------"));
+        let c = EsquemaCompilado::de_texto(&novo).unwrap();
+        assert_eq!(c.esquema.abreviacoes["RFB"], "Receita Federal do Brasil");
+
+        // Repetida (sem diferença de maiúsculas) ou vazia: não grava.
+        e.abreviacoes.push(AbreviacaoCadastro { sigla: "lc".into(), significado: "x".into() });
+        assert!(aplicar(texto, &e).unwrap_err().contains("repetida"));
+
+        // Esquema sem a seção: ela é criada no fim.
+        let sem = texto[..texto.find("\n# ---------- Abreviações").unwrap()].to_string() + "\n";
+        let mut e = editado(&sem);
+        assert!(e.abreviacoes.is_empty());
+        e.abreviacoes.push(AbreviacaoCadastro { sigla: "CND".into(), significado: "Certidão Negativa".into() });
+        let (novo, _) = aplicar(&sem, &e).unwrap();
+        assert!(novo.trim_end().ends_with("[abreviacoes]\nCND = \"Certidão Negativa\""), "{novo}");
     }
 
     #[test]
@@ -665,7 +787,7 @@ mod testes {
         assert!(novo.contains(r#"valores = ["Federal", "Estadual", "Municipal"]"#));
         assert!(novo.contains("# A definir na tela de cadastro"), "comentário mantido");
         assert!(novo.contains("padrao_pasta = \"{codigo} - {nome}\"   # ex.: 0123"));
-        let (_, facetas, tipos) = ler(&novo).unwrap();
+        let (_, facetas, tipos, _) = ler(&novo).unwrap();
         assert_eq!(facetas.iter().find(|f| f.codigo == "tipo_arquivo").unwrap().nome, "Tipo");
         assert_eq!(tipos.iter().find(|t| t.codigo == "CNPJ").unwrap().validade, "90 dias");
         // O resto do arquivo não muda.
@@ -693,7 +815,9 @@ mod testes {
         let (novo, mudancas) = aplicar(texto, &e).unwrap();
         assert_eq!(mudancas.len(), 2, "{mudancas:?}");
         assert!(novo.contains(r"pasta = '01 - Normas\**'"));
-        assert!(novo.trim_end().ends_with("pasta = 'Podcasts\\**'\nvalidade = \"\""), "{novo}");
+        // O tipo novo entra depois do último tipo (antes das abreviações, no fim do arquivo).
+        let podcast = novo.find("pasta = 'Podcasts\\**'\nvalidade = \"\"").expect("tipo novo");
+        assert!(podcast > novo.find("codigo = \"NOTICIA\"").unwrap() && podcast < novo.find("[abreviacoes]").unwrap());
 
         let c = EsquemaCompilado::de_texto(&novo).unwrap();
         let r = c.classificar(Path::new("01 - Normas/LC-214-2025 - Reforma.pdf"));
@@ -744,7 +868,7 @@ mod testes {
 
         let c = ler_da_pasta(&raiz, &copias).unwrap();
         assert_eq!(c.copias_anteriores, 0);
-        let mut e = CadastroEditado { facetas: c.facetas.clone(), tipos: c.tipos.clone() };
+        let mut e = CadastroEditado { facetas: c.facetas.clone(), tipos: c.tipos.clone(), abreviacoes: c.abreviacoes.clone() };
         e.facetas.iter_mut().find(|f| f.codigo == "tema").unwrap().valores =
             vec!["Tributário".into()];
 

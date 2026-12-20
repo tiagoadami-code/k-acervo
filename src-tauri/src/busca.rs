@@ -11,6 +11,7 @@
 
 use crate::catalogo::{self, DocumentoListado};
 use crate::conteudo;
+use crate::tolerancia::{self, Tolerancia};
 use crate::varredura::prefixo_da_pasta;
 use rusqlite::{Connection, params, params_from_iter, types::Value};
 use serde::{Deserialize, Serialize};
@@ -31,41 +32,10 @@ pub fn indexar(conn: &Connection, id: i64, relativo: &str, ficha: &str) -> rusql
     Ok(())
 }
 
-/// Transforma o que a pessoa digitou numa consulta do índice: cada palavra entre aspas
-/// (para não ser lida como comando) e com * (começo de palavra).
-///
-/// Números de documento (CNPJ, CPF) aparecem de dois jeitos nos arquivos: formatados nos PDFs
-/// ("60.206.015/0001-40") e só com dígitos nos XML ("60206015000140"). Digitado de um jeito,
-/// o número também é procurado do outro.
+#[cfg(test)]
+/// A consulta do índice para o texto digitado, sem a tolerância (ver `tolerancia::montar`).
 pub fn consulta_fts(texto: &str) -> Option<String> {
-    static PARTES: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-    let partes = PARTES.get_or_init(|| {
-        regex::Regex::new(r"[0-9]+(?:[./\-][0-9]+)+|[\p{L}\p{N}]+").expect("expressão fixa")
-    });
-    let mut termos: Vec<String> = Vec::new();
-    for m in partes.find_iter(texto) {
-        let t = m.as_str();
-        if t.contains(['.', '/', '-']) {
-            let grupos: Vec<&str> = t.split(['.', '/', '-']).collect();
-            let juntos: String = grupos.concat();
-            if juntos.len() >= 8 {
-                termos.push(format!("(\"{juntos}\"* OR \"{}\"*)", grupos.join(" ")));
-            } else {
-                termos.extend(grupos.iter().map(|g| format!("\"{g}\"*")));
-            }
-        } else if t.len() == 14 && t.bytes().all(|b| b.is_ascii_digit()) {
-            // CNPJ: 00.000.000/0000-00
-            let f = format!("{} {} {} {} {}", &t[..2], &t[2..5], &t[5..8], &t[8..12], &t[12..]);
-            termos.push(format!("(\"{t}\"* OR \"{f}\")"));
-        } else if t.len() == 11 && t.bytes().all(|b| b.is_ascii_digit()) {
-            // CPF: 000.000.000-00
-            let f = format!("{} {} {} {}", &t[..3], &t[3..6], &t[6..9], &t[9..]);
-            termos.push(format!("(\"{t}\"* OR \"{f}\")"));
-        } else {
-            termos.push(format!("\"{t}\"*"));
-        }
-    }
-    (!termos.is_empty()).then(|| termos.join(" "))
+    tolerancia::montar(texto, &Tolerancia::default(), None).map(|c| c.fts)
 }
 
 /// Letras digitadas a partir das quais o conteúdo também é consultado.
@@ -126,16 +96,31 @@ pub struct Resultado {
     /// Quantos foram achados pelo nome ou pela ficha, e quantos só pelo conteúdo.
     pub pelo_nome: i64,
     pub pelo_conteudo: i64,
+    /// O que a tolerância acrescentou: abreviações ("LC = Lei Complementar") e palavras
+    /// parecidas ("refroma → reforma").
+    pub tolerancia: Vec<String>,
 }
 
 /// Procura nos documentos presentes das pastas vigiadas: pelo nome, pela ficha e pelo
 /// conteúdo. Primeiro vêm os achados pelo nome ou pela ficha; depois, os achados só no texto.
 /// No texto, todas as palavras precisam estar na mesma página.
+#[cfg(test)]
 pub fn buscar(
     conn: &Connection,
     filtros: &Filtros,
     pastas_vigiadas: &[String],
     limite: usize,
+) -> rusqlite::Result<Resultado> {
+    buscar_com(conn, filtros, pastas_vigiadas, limite, &Tolerancia::default())
+}
+
+/// Como `buscar`, com as abreviações dos esquemas (e a correção de erros de digitação).
+pub fn buscar_com(
+    conn: &Connection,
+    filtros: &Filtros,
+    pastas_vigiadas: &[String],
+    limite: usize,
+    tolerancia: &Tolerancia,
 ) -> rusqlite::Result<Resultado> {
     // Só dentro das pastas vigiadas (ou da escolhida).
     let pastas: Vec<&String> = match &filtros.pasta {
@@ -153,6 +138,7 @@ pub fn buscar(
             leituras: Vec::new(),
             pelo_nome: 0,
             pelo_conteudo: 0,
+            tolerancia: Vec::new(),
         });
     }
     let prefixos: Vec<(String, String)> =
@@ -199,7 +185,9 @@ pub fn buscar(
         cond_args.extend(valores.iter().map(|v| Value::Text(v.clone())));
     }
 
-    let consulta = consulta_fts(&filtros.texto);
+    let montada = tolerancia::montar(&filtros.texto, tolerancia, Some(conn));
+    let avisos_tolerancia = montada.as_ref().map(|c| c.avisos.clone()).unwrap_or_default();
+    let consulta = montada.map(|c| c.fts);
     let com_consulta = |q: &str| -> Vec<Value> {
         let mut a = vec![Value::Text(q.to_string())];
         a.extend(cond_args.iter().cloned());
@@ -352,6 +340,7 @@ pub fn buscar(
         leituras,
         pelo_nome: total_pelo_nome,
         pelo_conteudo: encontrados.len() as i64 - total_pelo_nome,
+        tolerancia: avisos_tolerancia,
     })
 }
 
@@ -364,8 +353,8 @@ mod testes {
 
     #[test]
     fn consulta_protege_e_usa_comeco_de_palavra() {
-        assert_eq!(consulta_fts("lc 214").unwrap(), "\"lc\"* \"214\"*");
-        assert_eq!(consulta_fts("2026-11 \"DAS\" OR").unwrap(), "\"2026\"* \"11\"* \"DAS\"* \"OR\"*");
+        assert_eq!(consulta_fts("lc 214").unwrap(), "\"lc\"* AND \"214\"*");
+        assert_eq!(consulta_fts("2026-11 \"DAS\" OR").unwrap(), "\"2026\"* AND \"11\"* AND \"DAS\"* AND \"OR\"*");
         assert_eq!(
             consulta_fts("60.206.015/0001-40").unwrap(),
             "(\"60206015000140\"* OR \"60 206 015 0001 40\"*)"
@@ -422,6 +411,31 @@ mod testes {
         assert_eq!(achar(&c, texto("2026-11")).total, 2);
         assert_eq!(achar(&c, texto("nada disso")).total, 0);
         assert_eq!(achar(&c, texto("")).total, 3, "sem texto: todos");
+    }
+
+    #[test]
+    fn tolera_erros_de_digitacao_e_abreviacoes() {
+        let c = cenario();
+        // Letras invertidas ou faltando: acha pela palavra parecida e avisa.
+        let r = achar(&c, texto("inscircao"));
+        assert_eq!(r.total, 1);
+        assert_eq!(r.tolerancia, ["inscircao → inscricao"]);
+        assert_eq!(achar(&c, texto("empersa exemplo")).total, 3);
+        assert_eq!(achar(&c, texto("dctfwe")).total, 1, "palavra pela metade continua valendo");
+        // Palavra que existe não é trocada; palavra curta não é corrigida.
+        assert!(achar(&c, texto("inscricao")).tolerancia.is_empty());
+        assert_eq!(achar(&c, texto("dsa")).total, 0);
+        assert_eq!(achar(&c, texto("xyzwq")).total, 0);
+
+        // Abreviações nos dois sentidos.
+        let tol = Tolerancia::nova([("IE", "Inscrição Estadual"), ("DAS", "Documento de Arrecadação do Simples")]);
+        let com = |t: &str| buscar_com(&c.conn, &texto(t), &c.pastas, 100, &tol).unwrap();
+        let r = com("ie");
+        assert!(r.documentos.iter().any(|d| d.documento.caminho.ends_with("Inscrição Estadual.pdf")));
+        assert_eq!(r.tolerancia, ["IE = Inscrição Estadual"]);
+        let r = com("documento de arrecadacao do simples");
+        assert_eq!(r.total, 1);
+        assert!(r.documentos[0].documento.caminho.ends_with("DAS_GUIA.pdf"));
     }
 
     #[test]

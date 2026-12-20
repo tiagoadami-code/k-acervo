@@ -21,11 +21,14 @@ type TipoCadastro = {
   data_que_vale: string;
   validade: string;
 };
+type Abreviacao = { sigla: string; significado: string };
 type Cadastro = {
   acervo: string;
   versao: string;
   facetas: FacetaCadastro[];
   tipos: TipoCadastro[];
+  abreviacoes: Abreviacao[];
+  sugeridas: Abreviacao[];
   uso: Record<string, Record<string, number>>;
   copias_anteriores: number;
 };
@@ -70,7 +73,9 @@ export default function TelaCadastro({ pasta, onFechar, onSalvo }: Props) {
   const [original, setOriginal] = useState<Cadastro | null>(null);
   const [facetas, setFacetas] = useState<FacetaCadastro[]>([]);
   const [tipos, setTipos] = useState<TipoCadastro[]>([]);
-  const [aba, setAba] = useState<"facetas" | "tipos">("facetas");
+  const [abreviacoes, setAbreviacoes] = useState<Abreviacao[]>([]);
+  const [novaAbrev, setNovaAbrev] = useState<Abreviacao>({ sigla: "", significado: "" });
+  const [aba, setAba] = useState<"facetas" | "tipos" | "abreviacoes">("facetas");
   const [facetaSel, setFacetaSel] = useState<string | null>(null);
   const [novoValor, setNovoValor] = useState("");
   const [filtroTipos, setFiltroTipos] = useState("");
@@ -86,6 +91,7 @@ export default function TelaCadastro({ pasta, onFechar, onSalvo }: Props) {
       setOriginal(c);
       setFacetas(structuredClone(c.facetas));
       setTipos(structuredClone(c.tipos));
+      setAbreviacoes(structuredClone(c.abreviacoes ?? []));
       setFacetaSel((atual) =>
         atual && c.facetas.some((f) => f.codigo === atual) ? atual : c.facetas[0]?.codigo ?? null,
       );
@@ -102,8 +108,9 @@ export default function TelaCadastro({ pasta, onFechar, onSalvo }: Props) {
     () =>
       original !== null &&
       (JSON.stringify(facetas) !== JSON.stringify(original.facetas) ||
-        JSON.stringify(tipos) !== JSON.stringify(original.tipos)),
-    [facetas, tipos, original],
+        JSON.stringify(tipos) !== JSON.stringify(original.tipos) ||
+        JSON.stringify(abreviacoes) !== JSON.stringify(original.abreviacoes ?? [])),
+    [facetas, tipos, abreviacoes, original],
   );
 
   const uso = (faceta: string, valor: string) => original?.uso[faceta]?.[valor] ?? 0;
@@ -232,6 +239,27 @@ export default function TelaCadastro({ pasta, onFechar, onSalvo }: Props) {
     setFiltroTipos("");
   }
 
+  const mesmaSigla = (a: string, b: string) =>
+    a.normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase() ===
+    b.normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase();
+
+  function incluirAbreviacao() {
+    const sigla = novaAbrev.sigla.trim();
+    const significado = novaAbrev.significado.trim();
+    if (!sigla || !significado) return;
+    if (abreviacoes.some((a) => mesmaSigla(a.sigla, sigla))) {
+      setErro(`Já existe a abreviação ${sigla}.`);
+      return;
+    }
+    setErro(null);
+    setAbreviacoes((l) => [...l, { sigla, significado }]);
+    setNovaAbrev({ sigla: "", significado: "" });
+  }
+
+  const sugeridasFaltando = (original?.sugeridas ?? []).filter(
+    (s) => !abreviacoes.some((a) => mesmaSigla(a.sigla, s.sigla)),
+  );
+
   async function excluirTipo(t: TipoCadastro) {
     const n = uso("tipo_documento", t.codigo);
     const ok = await ask(
@@ -249,7 +277,7 @@ export default function TelaCadastro({ pasta, onFechar, onSalvo }: Props) {
     setMensagem(null);
     setOcupado(true);
     try {
-      const cadastro = { facetas, tipos };
+      const cadastro = { facetas, tipos, abreviacoes };
       const args = { pasta, versao: original.versao, cadastro };
       const previa = await invoke<string[]>("salvar_cadastro", { ...args, soPrevia: true });
       if (previa.length === 0) {
@@ -287,6 +315,7 @@ export default function TelaCadastro({ pasta, onFechar, onSalvo }: Props) {
     if (ok && original) {
       setFacetas(structuredClone(original.facetas));
       setTipos(structuredClone(original.tipos));
+      setAbreviacoes(structuredClone(original.abreviacoes ?? []));
       setErro(null);
     }
   }
@@ -353,6 +382,9 @@ export default function TelaCadastro({ pasta, onFechar, onSalvo }: Props) {
           </button>
           <button className={aba === "tipos" ? "ativa" : ""} onClick={() => setAba("tipos")}>
             Tipos de documento ({tipos.length})
+          </button>
+          <button className={aba === "abreviacoes" ? "ativa" : ""} onClick={() => setAba("abreviacoes")}>
+            Abreviações ({abreviacoes.length})
           </button>
         </nav>
 
@@ -623,6 +655,91 @@ export default function TelaCadastro({ pasta, onFechar, onSalvo }: Props) {
               <p className="dica">
                 O código entra no nome dos arquivos: use maiúsculas, números e "-" (sem "_").
               </p>
+            </div>
+          )}
+
+          {original && aba === "abreviacoes" && (
+            <div className="abreviacoes">
+              <p className="dica">
+                Na busca, digitar um lado também procura o outro: “LC 214” acha “Lei Complementar 214” e
+                vice-versa. Vale para todos os acervos. Acentos e maiúsculas não importam.
+              </p>
+              <table className="tabela-tipos tabela-abreviacoes">
+                <thead>
+                  <tr>
+                    <th>Sigla</th>
+                    <th>Significado</th>
+                    <th></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {abreviacoes.map((a, i) => (
+                    <tr key={i}>
+                      <td>
+                        <input
+                          className="curto"
+                          value={a.sigla}
+                          onChange={(e) =>
+                            setAbreviacoes((l) => l.map((x, j) => (j === i ? { ...x, sigla: e.target.value } : x)))
+                          }
+                        />
+                      </td>
+                      <td>
+                        <input
+                          value={a.significado}
+                          onChange={(e) =>
+                            setAbreviacoes((l) =>
+                              l.map((x, j) => (j === i ? { ...x, significado: e.target.value } : x)),
+                            )
+                          }
+                        />
+                      </td>
+                      <td>
+                        <button
+                          className="discreto"
+                          onClick={() => setAbreviacoes((l) => l.filter((_, j) => j !== i))}
+                        >
+                          Excluir
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                  {abreviacoes.length === 0 && (
+                    <tr>
+                      <td colSpan={3} className="vazio">
+                        Nenhuma abreviação neste acervo.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+
+              <h3>Incluir abreviação</h3>
+              <div className="novo-tipo">
+                <input
+                  placeholder="Sigla (ex.: DCTFWeb)"
+                  value={novaAbrev.sigla}
+                  onChange={(e) => setNovaAbrev({ ...novaAbrev, sigla: e.target.value })}
+                />
+                <input
+                  placeholder="Significado (ex.: Declaração de Débitos e Créditos Tributários Federais)"
+                  value={novaAbrev.significado}
+                  onChange={(e) => setNovaAbrev({ ...novaAbrev, significado: e.target.value })}
+                  onKeyDown={(e) => e.key === "Enter" && incluirAbreviacao()}
+                />
+                <button onClick={incluirAbreviacao}>Incluir</button>
+              </div>
+              {sugeridasFaltando.length > 0 && (
+                <p className="dica">
+                  <button
+                    className="secundario pequeno"
+                    onClick={() => setAbreviacoes((l) => [...l, ...sugeridasFaltando])}
+                  >
+                    Incluir as sugeridas ({sugeridasFaltando.length})
+                  </button>{" "}
+                  {sugeridasFaltando.map((s) => s.sigla).join(", ")}
+                </p>
+              )}
             </div>
           )}
         </div>

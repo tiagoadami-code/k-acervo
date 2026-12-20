@@ -8,6 +8,7 @@ mod conteudo;
 mod esquema;
 mod ficha;
 mod navegacao;
+mod tolerancia;
 mod previa;
 mod varredura;
 mod vigia;
@@ -388,7 +389,7 @@ fn buscar(
 ) -> Result<ResultadoBusca, String> {
     let conn = estado.conn.lock().map_err(|e| e.to_string())?;
     let pastas = catalogo::pastas_vigiadas(&conn).map_err(|e| e.to_string())?;
-    let resultado = busca::buscar(&conn, &filtros, &pastas, limite).map_err(|e| e.to_string())?;
+    let resultado = busca::buscar_com(&conn, &filtros, &pastas, limite, &tolerancia_dos_esquemas(&estado, &pastas)).map_err(|e| e.to_string())?;
     let mut rotulos = esquema::Rotulos {
         acervo: String::new(),
         facetas: Default::default(),
@@ -447,6 +448,20 @@ fn navegar_subpastas(estado: State<'_, Estado>, pasta: String) -> Result<Vec<nav
     navegacao::subpastas(&conn, std::path::Path::new(&pasta), |_| "pasta")
 }
 
+/// Abreviações de todos os acervos vigiados, para a busca.
+fn tolerancia_dos_esquemas(estado: &Estado, pastas: &[String]) -> tolerancia::Tolerancia {
+    let esquemas: Vec<_> = pastas
+        .iter()
+        .filter_map(|p| match estado.esquemas.obter(std::path::Path::new(p)) {
+            acervo::EstadoEsquema::Carregado(e) => Some(e),
+            _ => None,
+        })
+        .collect();
+    tolerancia::Tolerancia::nova(
+        esquemas.iter().flat_map(|e| e.esquema.abreviacoes.iter().map(|(s, m)| (s.as_str(), m.as_str()))),
+    )
+}
+
 /// Mais documentos que isso numa visão não entram na lista da navegação (a busca afunila).
 const LIMITE_VISAO: usize = 1000;
 
@@ -463,9 +478,10 @@ struct VisaoComTotal {
 async fn listar_visoes(estado: State<'_, Estado>) -> Result<Vec<VisaoComTotal>, String> {
     let conn = estado.conn.lock().map_err(|e| e.to_string())?;
     let pastas = catalogo::pastas_vigiadas(&conn).map_err(|e| e.to_string())?;
+    let tol = tolerancia_dos_esquemas(&estado, &pastas);
     let mut lista = Vec::new();
     for v in visao::listar(&conn).map_err(|e| e.to_string())? {
-        let total = busca::buscar(&conn, &v.filtros, &pastas, 0).map(|r| r.total).unwrap_or(0);
+        let total = busca::buscar_com(&conn, &v.filtros, &pastas, 0, &tol).map(|r| r.total).unwrap_or(0);
         lista.push(VisaoComTotal { visao: v, total });
     }
     Ok(lista)
@@ -503,7 +519,7 @@ async fn navegar_visao(estado: State<'_, Estado>, id: i64) -> Result<ConteudoVis
     let conn = estado.conn.lock().map_err(|e| e.to_string())?;
     let v = visao::obter(&conn, id).map_err(|e| e.to_string())?.ok_or("A visão não existe mais.")?;
     let pastas = catalogo::pastas_vigiadas(&conn).map_err(|e| e.to_string())?;
-    let r = busca::buscar(&conn, &v.filtros, &pastas, LIMITE_VISAO).map_err(|e| e.to_string())?;
+    let r = busca::buscar_com(&conn, &v.filtros, &pastas, LIMITE_VISAO, &tolerancia_dos_esquemas(&estado, &pastas)).map_err(|e| e.to_string())?;
     let itens: Vec<(i64, Option<i64>)> = r.documentos.iter().map(|d| (d.documento.id, d.pagina)).collect();
     let arquivos = navegacao::arquivos_por_id(&conn, &itens).map_err(|e| e.to_string())?;
     Ok(ConteudoVisao { visao: v, total: r.total, arquivos })

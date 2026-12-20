@@ -117,3 +117,19 @@ pasta = 'Apresentações\**'
 codigo = "NOTICIA"
 nome = "Notícia"
 pasta = 'Notícias\**'
+
+# ---------- Abreviações da busca ----------
+# Digitar um lado também procura o outro: "LC 214" acha "Lei Complementar 214" e vice-versa.
+# Pode ser editado pela tela "Cadastro do esquema".
+[abreviacoes]
+LC = "Lei Complementar"
+IN = "Instrução Normativa"
+EC = "Emenda Constitucional"
+PL = "Projeto de Lei"
+NT = "Nota Técnica"
+SC = "Solução de Consulta"
+RFB = "Receita Federal"
+CGSN = "Comitê Gestor do Simples Nacional"
+CND = "Certidão Negativa de Débitos"
+CPEN = "Certidão Positiva com Efeitos de Negativa"
+"IBS/CBS" = "Reforma Tributária do Consumo"

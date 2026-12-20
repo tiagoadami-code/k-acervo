@@ -48,6 +48,10 @@ pub struct Esquema {
     pub regras: Vec<RegraNome>,
     #[serde(default, rename = "excecao")]
     pub excecoes: Vec<Excecao>,
+    /// Abreviações da busca: sigla → significado (ex.: LC → Lei Complementar).
+    /// Digitar um lado também procura o outro.
+    #[serde(default)]
+    pub abreviacoes: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -573,6 +577,11 @@ fn destinos(t: &TipoDocumento) -> Vec<Destino> {
 // ------------------------------------------------------------------------------------------
 
 fn validar(e: &Esquema, erros: &mut Vec<String>) {
+    for (sigla, significado) in &e.abreviacoes {
+        if !sigla.chars().any(char::is_alphanumeric) || !significado.chars().any(char::is_alphanumeric) {
+            erros.push(format!("Abreviação vazia: \"{sigla}\" = \"{significado}\""));
+        }
+    }
     let mut codigos: HashSet<&str> = HashSet::new();
     for f in &e.facetas {
         if f.codigo == FACETA_DOSSIE || f.codigo == FACETA_TIPO || f.codigo == REFERENCIA {

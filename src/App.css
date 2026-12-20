@@ -1384,3 +1384,13 @@ code {
 .nav-aviso {
   padding: 0 0.65rem;
 }
+
+.tolerancia {
+  margin: -0.2rem 0 0.4rem;
+  font-size: 0.8rem;
+  color: #8a5a00;
+}
+
+.tabela-abreviacoes td:nth-child(2) input {
+  width: 100%;
+}

@@ -39,6 +39,8 @@ type Resultado = {
   acervos: Record<string, string>;
   pelo_nome: number;
   pelo_conteudo: number;
+  /** O que a tolerância acrescentou: abreviações e palavras parecidas. */
+  tolerancia: string[];
 };
 const LIMITE = 200;
 const VALORES_VISIVEIS = 8;
@@ -468,6 +470,11 @@ const TelaBusca = forwardRef<BuscaRef, Props>(function TelaBusca(
               {resultado.total > 0 &&
                 " · ↑ ↓ para escolher · Enter abre · Ctrl + Enter mostra na pasta"}
             </p>
+            {resultado.tolerancia?.length > 0 && (
+              <p className="tolerancia" title="Abreviações cadastradas no esquema e palavras parecidas (erros de digitação)">
+                Também procurado: {resultado.tolerancia.join(" · ")}
+              </p>
+            )}
             {resultado.documentos.length > 0 && (
               <table className="resultados">
                 <tbody ref={lista}>
