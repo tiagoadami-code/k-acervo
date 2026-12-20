@@ -240,6 +240,7 @@ Cada fase só começa quando a anterior está em uso real. **Comece pela Fase 1 
 | --- | --- | --- |
 | Busca no conteúdo (Passo 6) | O texto é lido em segundo plano, página por página, e guardado no catálogo pelo hash (`conteudo`, `conteudo_texto`). Lê PDF (PDFium 8179, `pdfium.dll` baixada na compilação e instalada junto) e TXT, XML e CSV. PDFs só com imagem ficam marcados "sem texto" até o OCR da Fase 2 | Cópias e arquivos movidos não são lidos de novo; o arquivo nunca é alterado |
 | Ordem dos resultados | Primeiro os achados pelo nome ou pela ficha; depois os achados só no texto, com trecho e página. No texto, todas as palavras precisam estar na mesma página; a consulta ao texto começa com 3 letras | Resultados mais precisos e busca rápida enquanto se digita |
+| CNPJ e CPF na busca | Digitado formatado ("60.206.015/0001-40") ou só com dígitos, o número é procurado dos dois jeitos | Nos PDFs ele aparece formatado; nos XML, só com dígitos |
 
 ## 9. Em aberto (não decidir sozinho; perguntar ao dono)
 

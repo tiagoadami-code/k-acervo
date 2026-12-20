@@ -33,13 +33,39 @@ pub fn indexar(conn: &Connection, id: i64, relativo: &str, ficha: &str) -> rusql
 
 /// Transforma o que a pessoa digitou numa consulta do índice: cada palavra entre aspas
 /// (para não ser lida como comando) e com * (começo de palavra).
+///
+/// Números de documento (CNPJ, CPF) aparecem de dois jeitos nos arquivos: formatados nos PDFs
+/// ("60.206.015/0001-40") e só com dígitos nos XML ("60206015000140"). Digitado de um jeito,
+/// o número também é procurado do outro.
 pub fn consulta_fts(texto: &str) -> Option<String> {
-    let palavras: Vec<String> = texto
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|p| !p.is_empty())
-        .map(|p| format!("\"{p}\"*"))
-        .collect();
-    (!palavras.is_empty()).then(|| palavras.join(" "))
+    static PARTES: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let partes = PARTES.get_or_init(|| {
+        regex::Regex::new(r"[0-9]+(?:[./\-][0-9]+)+|[\p{L}\p{N}]+").expect("expressão fixa")
+    });
+    let mut termos: Vec<String> = Vec::new();
+    for m in partes.find_iter(texto) {
+        let t = m.as_str();
+        if t.contains(['.', '/', '-']) {
+            let grupos: Vec<&str> = t.split(['.', '/', '-']).collect();
+            let juntos: String = grupos.concat();
+            if juntos.len() >= 8 {
+                termos.push(format!("(\"{juntos}\"* OR \"{}\"*)", grupos.join(" ")));
+            } else {
+                termos.extend(grupos.iter().map(|g| format!("\"{g}\"*")));
+            }
+        } else if t.len() == 14 && t.bytes().all(|b| b.is_ascii_digit()) {
+            // CNPJ: 00.000.000/0000-00
+            let f = format!("{} {} {} {} {}", &t[..2], &t[2..5], &t[5..8], &t[8..12], &t[12..]);
+            termos.push(format!("(\"{t}\"* OR \"{f}\")"));
+        } else if t.len() == 11 && t.bytes().all(|b| b.is_ascii_digit()) {
+            // CPF: 000.000.000-00
+            let f = format!("{} {} {} {}", &t[..3], &t[3..6], &t[6..9], &t[9..]);
+            termos.push(format!("(\"{t}\"* OR \"{f}\")"));
+        } else {
+            termos.push(format!("\"{t}\"*"));
+        }
+    }
+    (!termos.is_empty()).then(|| termos.join(" "))
 }
 
 /// Letras digitadas a partir das quais o conteúdo também é consultado.
@@ -56,6 +82,12 @@ pub struct Filtros {
     pub pasta: Option<String>,
     #[serde(default)]
     pub situacao: Option<String>,
+    /// Extensão do arquivo, sem o ponto e em minúsculas (ex.: "pdf", "xml").
+    #[serde(default)]
+    pub formato: Option<String>,
+    /// Situação da leitura do conteúdo (ver `conteudo::expressao_leitura`).
+    #[serde(default)]
+    pub leitura: Option<String>,
     /// Faceta → valores aceitos (qualquer um deles). Facetas diferentes: todas valem.
     #[serde(default)]
     pub facetas: BTreeMap<String, Vec<String>>,
@@ -89,6 +121,8 @@ pub struct Resultado {
     pub facetas: BTreeMap<String, Vec<Contagem>>,
     pub situacoes: Vec<Contagem>,
     pub pastas: Vec<Contagem>,
+    pub formatos: Vec<Contagem>,
+    pub leituras: Vec<Contagem>,
     /// Quantos foram achados pelo nome ou pela ficha, e quantos só pelo conteúdo.
     pub pelo_nome: i64,
     pub pelo_conteudo: i64,
@@ -115,6 +149,8 @@ pub fn buscar(
             facetas: BTreeMap::new(),
             situacoes: Vec::new(),
             pastas: Vec::new(),
+            formatos: Vec::new(),
+            leituras: Vec::new(),
             pelo_nome: 0,
             pelo_conteudo: 0,
         });
@@ -141,6 +177,15 @@ pub fn buscar(
             cond.push_str(" AND d.situacao = ?");
             cond_args.push(Value::Text(s.clone()));
         }
+    }
+    if let Some(f) = &filtros.formato {
+        let f: String = f.chars().filter(|c| c.is_alphanumeric()).collect();
+        cond.push_str(" AND lower(d.caminho) LIKE ?");
+        cond_args.push(Value::Text(format!("%.{}", f.to_lowercase())));
+    }
+    if let Some(l) = &filtros.leitura {
+        cond.push_str(&format!(" AND ({}) = ?", conteudo::expressao_leitura()));
+        cond_args.push(Value::Text(l.clone()));
     }
     for (faceta, valores) in &filtros.facetas {
         if valores.is_empty() {
@@ -249,6 +294,25 @@ pub fn buscar(
     .into_iter()
     .map(|(_, valor, quantidade)| Contagem { valor, quantidade })
     .collect();
+    let leituras = contar(&format!(
+        "SELECT '', {}, count(*) FROM documento d JOIN resultado_busca r ON r.id = d.id
+          GROUP BY 2 ORDER BY 3 DESC",
+        conteudo::expressao_leitura()
+    ))?
+    .into_iter()
+    .map(|(_, valor, quantidade)| Contagem { valor, quantidade })
+    .collect();
+    let mut por_formato: BTreeMap<String, i64> = BTreeMap::new();
+    for (_, caminho) in &encontrados {
+        let ext = std::path::Path::new(&caminho.replace('\\', "/"))
+            .extension()
+            .map(|e| e.to_string_lossy().to_lowercase())
+            .unwrap_or_default();
+        *por_formato.entry(ext).or_default() += 1;
+    }
+    let mut formatos: Vec<Contagem> =
+        por_formato.into_iter().map(|(valor, quantidade)| Contagem { valor, quantidade }).collect();
+    formatos.sort_by(|a, b| b.quantidade.cmp(&a.quantidade).then(a.valor.cmp(&b.valor)));
 
     let pasta_de = |caminho: &str| -> String {
         prefixos
@@ -284,6 +348,8 @@ pub fn buscar(
             .into_iter()
             .map(|(valor, quantidade)| Contagem { valor, quantidade })
             .collect(),
+        formatos,
+        leituras,
         pelo_nome: total_pelo_nome,
         pelo_conteudo: encontrados.len() as i64 - total_pelo_nome,
     })
@@ -300,6 +366,15 @@ mod testes {
     fn consulta_protege_e_usa_comeco_de_palavra() {
         assert_eq!(consulta_fts("lc 214").unwrap(), "\"lc\"* \"214\"*");
         assert_eq!(consulta_fts("2026-11 \"DAS\" OR").unwrap(), "\"2026\"* \"11\"* \"DAS\"* \"OR\"*");
+        assert_eq!(
+            consulta_fts("60.206.015/0001-40").unwrap(),
+            "(\"60206015000140\"* OR \"60 206 015 0001 40\"*)"
+        );
+        assert_eq!(
+            consulta_fts("60206015000140").unwrap(),
+            "(\"60206015000140\"* OR \"60 206 015 0001 40\")"
+        );
+        assert_eq!(consulta_fts("12345678901").unwrap(), "(\"12345678901\"* OR \"123 456 789 01\")");
         assert!(consulta_fts("  - _ ").is_none());
     }
 
@@ -436,6 +511,25 @@ mod testes {
         assert_eq!(achar(&c, texto("da")).pelo_conteudo, 0, "menos de 3 letras: só nome e ficha");
         assert!(r.documentos[0].documento.caminho.ends_with("DAS_GUIA.pdf"));
         assert_eq!(r.documentos[1].pagina, Some(0));
+
+        // CNPJ formatado no PDF e só com dígitos no XML: um acha o outro.
+        fs::write(cad.join("nota.xml"), "<nfe><emit><CNPJ>60206015000140</CNPJ></emit></nfe>").unwrap();
+        fs::write(cad.join("Cartao.txt"), "CNPJ: 60.206.015/0001-40").unwrap();
+        varredura::varrer(&mut c.conn, &c.raiz, |_| {}).unwrap();
+        let conn = std::sync::Arc::new(std::sync::Mutex::new(c.conn));
+        conteudo::rodada(&conn, l, &|_| {});
+        c.conn = std::sync::Arc::into_inner(conn).unwrap().into_inner().unwrap();
+        assert_eq!(achar(&c, texto("60.206.015/0001-40")).total, 2);
+        assert_eq!(achar(&c, texto("60206015000140")).total, 2);
+
+        // Filtros de formato e de leitura do conteúdo, com contagem.
+        let r = achar(&c, texto(""));
+        assert!(r.formatos.iter().any(|x| x.valor == "xml" && x.quantidade == 1));
+        assert!(r.leituras.iter().any(|x| x.valor == "lido" && x.quantidade == 4), "{:?}", r.leituras);
+        let f = Filtros { formato: Some("xml".into()), ..Default::default() };
+        assert_eq!(achar(&c, f).total, 1);
+        let f = Filtros { leitura: Some("lido".into()), ..Default::default() };
+        assert_eq!(achar(&c, f).total, 4);
 
         // Os filtros valem também para o conteúdo.
         let mut f = texto("split");

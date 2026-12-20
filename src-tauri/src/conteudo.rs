@@ -225,6 +225,16 @@ pub fn gravar(conn: &mut Connection, hash: &str, leitura: &Leitura) -> rusqlite:
     tx.commit()
 }
 
+/// Expressão SQL com a situação da leitura do documento `d`: lido, sem_texto, protegido,
+/// erro, pendente (na fila) ou nao_lido (formato que não é lido).
+pub fn expressao_leitura() -> String {
+    format!(
+        "CASE WHEN NOT ({}) THEN 'nao_lido' ELSE coalesce((SELECT CASE WHEN c.versao >= {VERSAO_LEITOR} \
+         THEN c.situacao ELSE 'pendente' END FROM conteudo c WHERE c.hash = d.hash), 'pendente') END",
+        filtro_extensoes()
+    )
+}
+
 fn filtro_extensoes() -> String {
     EXTENSOES
         .iter()

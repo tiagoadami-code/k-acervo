@@ -22,6 +22,8 @@ type Resultado = {
   facetas: Record<string, Contagem[]>;
   situacoes: Contagem[];
   pastas: Contagem[];
+  formatos: Contagem[];
+  leituras: Contagem[];
   rotulos: { facetas: Record<string, string>; tipos: Record<string, string> };
   acervos: Record<string, string>;
   pelo_nome: number;
@@ -31,6 +33,8 @@ type Filtros = {
   texto: string;
   pasta: string | null;
   situacao: string | null;
+  formato: string | null;
+  leitura: string | null;
   facetas: Record<string, string[]>;
 };
 
@@ -40,6 +44,15 @@ const SITUACOES: Record<string, { nome: string; classe: string }> = {
   fora_do_lugar: { nome: "Fora do lugar", classe: "alerta" },
   excecao: { nome: "Exceção", classe: "" },
   sem_esquema: { nome: "Sem esquema", classe: "" },
+};
+
+const LEITURAS: Record<string, string> = {
+  lido: "Texto lido",
+  sem_texto: "Sem texto (imagem)",
+  protegido: "Com senha",
+  erro: "Erro de leitura",
+  pendente: "Na fila para ler",
+  nao_lido: "Formato não lido",
 };
 
 const LIMITE = 200;
@@ -75,6 +88,8 @@ const TelaBusca = forwardRef<BuscaRef, Props>(function TelaBusca({ onFicha, onFe
     texto: "",
     pasta: null,
     situacao: null,
+    formato: null,
+    leitura: null,
     facetas: {},
   });
   const [resultado, setResultado] = useState<Resultado | null>(null);
@@ -115,7 +130,11 @@ const TelaBusca = forwardRef<BuscaRef, Props>(function TelaBusca({ onFicha, onFe
 
   const rotuloFaceta = (f: string) => resultado?.rotulos.facetas[f] ?? f;
   const temFiltro =
-    filtros.pasta !== null || filtros.situacao !== null || Object.keys(filtros.facetas).length > 0;
+    filtros.pasta !== null ||
+    filtros.situacao !== null ||
+    filtros.formato !== null ||
+    filtros.leitura !== null ||
+    Object.keys(filtros.facetas).length > 0;
 
   function alternarValor(faceta: string, valor: string) {
     setFiltros((f) => {
@@ -234,6 +253,16 @@ const TelaBusca = forwardRef<BuscaRef, Props>(function TelaBusca({ onFicha, onFe
               Situação: {SITUACOES[filtros.situacao]?.nome ?? filtros.situacao} ✕
             </span>
           )}
+          {filtros.formato !== null && (
+            <span className="filtro-ativo" onClick={() => setFiltros((f) => ({ ...f, formato: null }))}>
+              Formato: {filtros.formato.toUpperCase()} ✕
+            </span>
+          )}
+          {filtros.leitura !== null && (
+            <span className="filtro-ativo" onClick={() => setFiltros((f) => ({ ...f, leitura: null }))}>
+              Conteúdo: {LEITURAS[filtros.leitura] ?? filtros.leitura} ✕
+            </span>
+          )}
           {Object.entries(filtros.facetas).flatMap(([faceta, valores]) =>
             valores.map((v) => (
               <span key={faceta + v} className="filtro-ativo" onClick={() => alternarValor(faceta, v)}>
@@ -243,7 +272,16 @@ const TelaBusca = forwardRef<BuscaRef, Props>(function TelaBusca({ onFicha, onFe
           )}
           <button
             className="discreto pequeno"
-            onClick={() => setFiltros((f) => ({ ...f, pasta: null, situacao: null, facetas: {} }))}
+            onClick={() =>
+              setFiltros((f) => ({
+                ...f,
+                pasta: null,
+                situacao: null,
+                formato: null,
+                leitura: null,
+                facetas: {},
+              }))
+            }
           >
             Limpar filtros
           </button>
@@ -273,6 +311,22 @@ const TelaBusca = forwardRef<BuscaRef, Props>(function TelaBusca({ onFicha, onFe
               (v) => filtros.situacao === v,
               (v) => setFiltros((f) => ({ ...f, situacao: f.situacao === v ? null : v })),
               (v) => SITUACOES[v]?.nome ?? v,
+            )}
+            {grupo(
+              "Formato",
+              "formato",
+              resultado.formatos.filter((c) => c.valor !== ""),
+              (v) => filtros.formato === v,
+              (v) => setFiltros((f) => ({ ...f, formato: f.formato === v ? null : v })),
+              (v) => v.toUpperCase(),
+            )}
+            {grupo(
+              "Conteúdo",
+              "leitura",
+              resultado.leituras,
+              (v) => filtros.leitura === v,
+              (v) => setFiltros((f) => ({ ...f, leitura: f.leitura === v ? null : v })),
+              (v) => LEITURAS[v] ?? v,
             )}
             {facetasOrdenadas.map((faceta) =>
               grupo(
