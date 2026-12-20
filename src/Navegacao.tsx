@@ -66,6 +66,21 @@ const CHAVE_LARGURAS = "kacervo.navegacao.larguras";
 const CHAVE_ABA = "kacervo.navegacao.aba";
 const LARGURAS_PADRAO = [240, 260, 0, 480]; // a 3ª (arquivos) ocupa o resto
 const MINIMO = 160;
+/** Menor largura de cada área quando a janela fica estreita (a 3ª usa MINIMO_ARQUIVOS). */
+const MINIMOS = [120, 120, 0, 220];
+const MINIMO_ARQUIVOS = 180;
+const DIVISORIAS = 3 * 5;
+
+/** Larguras que cabem na janela: se as guardadas não cabem, encolhe as áreas 1, 2 e 4
+ *  na mesma proporção (sem passar dos mínimos), para nenhuma área ficar fora da tela. */
+export function ajustarLarguras(l: number[], disponivel: number): number[] {
+  if (!disponivel) return l;
+  const fixas = l[0] + l[1] + l[3];
+  const cabe = disponivel - DIVISORIAS - MINIMO_ARQUIVOS;
+  if (fixas <= cabe) return l;
+  const f = Math.max(0, cabe) / fixas;
+  return l.map((w, i) => (i === 2 ? w : Math.max(MINIMOS[i], Math.floor(w * f))));
+}
 
 function semAcento(s: string) {
   return s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
@@ -140,6 +155,19 @@ export default function Navegacao({
     return LARGURAS_PADRAO;
   });
   const areas = [useRef<HTMLDivElement>(null), useRef<HTMLDivElement>(null), useRef<HTMLDivElement>(null)];
+  // Largura disponível: muda ao redimensionar a janela ou levá-la para outro monitor.
+  const [disponivel, setDisponivel] = useState(0);
+  const observador = useRef<ResizeObserver | null>(null);
+  const medirAreas = useCallback((el: HTMLDivElement | null) => {
+    observador.current?.disconnect();
+    observador.current = null;
+    if (!el) return;
+    const obs = new ResizeObserver(() => setDisponivel(el.clientWidth));
+    obs.observe(el);
+    observador.current = obs;
+    setDisponivel(el.clientWidth);
+  }, []);
+  const efetivas = ajustarLarguras(larguras, disponivel);
 
   const carregarFilhos = useCallback(
     async (caminho: string) => {
@@ -326,7 +354,7 @@ export default function Navegacao({
   function arrastar(indice: number, e: React.MouseEvent) {
     e.preventDefault();
     const inicio = e.clientX;
-    const original = [...larguras];
+    const original = [...efetivas];
     function mover(ev: MouseEvent) {
       const d = ev.clientX - inicio;
       const l = [...original];
@@ -493,11 +521,11 @@ export default function Navegacao({
     );
   }
 
-  const colunas = `${larguras[0]}px 5px ${larguras[1]}px 5px minmax(${MINIMO}px, 1fr) 5px ${larguras[3]}px`;
+  const colunas = `${efetivas[0]}px 5px ${efetivas[1]}px 5px minmax(${MINIMO}px, 1fr) 5px ${efetivas[3]}px`;
 
   return (
     <section className="navegacao">
-      <div className="nav-areas" style={{ gridTemplateColumns: colunas }}>
+      <div className="nav-areas" ref={medirAreas} style={{ gridTemplateColumns: colunas }}>
         {/* 1. Dossiês */}
         <div className="nav-area">
           <h3>{raizes.length === 1 && raizes[0].nome_dossie ? `${raizes[0].nome_dossie}s` : "Dossiês"}</h3>

@@ -1917,7 +1917,7 @@ dependencies = [
 
 [[package]]
 name = "k-acervo"
-version = "0.12.0"
+version = "0.12.1"
 dependencies = [
  "image",
  "notify",
