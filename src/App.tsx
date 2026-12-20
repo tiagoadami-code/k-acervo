@@ -7,6 +7,7 @@ import TelaFicha from "./Ficha";
 import TelaBusca, { type BuscaRef } from "./Busca";
 import Atualizacao from "./Atualizacao";
 import Navegacao, { type Destino } from "./Navegacao";
+import type { Visao } from "./visoes";
 import "./App.css";
 
 type InfoConteudo = {
@@ -131,6 +132,9 @@ function App() {
   const [buscaAberta, setBuscaAberta] = useState(false);
   const [tela, setTela] = useState<"navegar" | "pastas">("navegar");
   const [destino, setDestino] = useState<Destino | null>(null);
+  // Visão aberta na busca para editar; e um contador que muda quando as visões mudam.
+  const [visaoNaBusca, setVisaoNaBusca] = useState<Visao | null>(null);
+  const [versaoVisoes, setVersaoVisoes] = useState(0);
   const [erroNavegacao, setErroNavegacao] = useState<string | null>(null);
   const mostrarErroNavegacao = useCallback((e: string) => setErroNavegacao(e), []);
   // Muda quando o catálogo muda, para a busca refazer a consulta.
@@ -368,7 +372,9 @@ function App() {
             ref={busca}
             versao={versaoCatalogo}
             onFicha={setFichaDe}
-            onFechar={() => setBuscaAberta(false)}
+            onFechar={() => (setBuscaAberta(false), setVisaoNaBusca(null))}
+            visaoInicial={visaoNaBusca}
+            onVisoesMudaram={() => setVersaoVisoes((v) => v + 1)}
             onIrPara={(d) => {
               setDestino(d);
               setTela("navegar");
@@ -387,6 +393,12 @@ function App() {
             <Navegacao
               versao={versaoCatalogo}
               destino={destino}
+              versaoVisoes={versaoVisoes}
+              onEditarVisao={(v) => {
+                setVisaoNaBusca(v);
+                setBuscaAberta(true);
+              }}
+              onVisoesMudaram={() => setVersaoVisoes((v) => v + 1)}
               onFicha={setFichaDe}
               onErro={mostrarErroNavegacao}
             />

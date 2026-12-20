@@ -73,7 +73,7 @@ const MINIMO_LETRAS_CONTEUDO: usize = 3;
 /// Teto de páginas achadas no conteúdo (as mais relevantes), para a busca não travar.
 const MAXIMO_PAGINAS_ACHADAS: usize = 20_000;
 
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
 pub struct Filtros {
     #[serde(default)]
     pub texto: String,

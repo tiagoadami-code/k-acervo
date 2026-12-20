@@ -11,6 +11,7 @@ mod navegacao;
 mod previa;
 mod varredura;
 mod vigia;
+mod visao;
 
 use rusqlite::Connection;
 use serde::Serialize;
@@ -446,6 +447,68 @@ fn navegar_subpastas(estado: State<'_, Estado>, pasta: String) -> Result<Vec<nav
     navegacao::subpastas(&conn, std::path::Path::new(&pasta), |_| "pasta")
 }
 
+/// Mais documentos que isso numa visão não entram na lista da navegação (a busca afunila).
+const LIMITE_VISAO: usize = 1000;
+
+#[derive(Serialize)]
+struct VisaoComTotal {
+    #[serde(flatten)]
+    visao: visao::Visao,
+    /// Quantos documentos a visão encontra agora.
+    total: i64,
+}
+
+/// Visões salvas, com quantos documentos cada uma encontra agora.
+#[tauri::command]
+async fn listar_visoes(estado: State<'_, Estado>) -> Result<Vec<VisaoComTotal>, String> {
+    let conn = estado.conn.lock().map_err(|e| e.to_string())?;
+    let pastas = catalogo::pastas_vigiadas(&conn).map_err(|e| e.to_string())?;
+    let mut lista = Vec::new();
+    for v in visao::listar(&conn).map_err(|e| e.to_string())? {
+        let total = busca::buscar(&conn, &v.filtros, &pastas, 0).map(|r| r.total).unwrap_or(0);
+        lista.push(VisaoComTotal { visao: v, total });
+    }
+    Ok(lista)
+}
+
+/// Salva a busca como visão (sem `id`: nova; com `id`: altera a existente).
+#[tauri::command]
+fn salvar_visao(
+    estado: State<'_, Estado>,
+    id: Option<i64>,
+    nome: String,
+    filtros: busca::Filtros,
+) -> Result<i64, String> {
+    let conn = estado.conn.lock().map_err(|e| e.to_string())?;
+    visao::salvar(&conn, id, &nome, &filtros)
+}
+
+/// Exclui a visão. Só a busca salva some: nenhum documento é tocado.
+#[tauri::command]
+fn excluir_visao(estado: State<'_, Estado>, id: i64) -> Result<(), String> {
+    let conn = estado.conn.lock().map_err(|e| e.to_string())?;
+    visao::excluir(&conn, id).map(|_| ()).map_err(|e| e.to_string())
+}
+
+#[derive(Serialize)]
+struct ConteudoVisao {
+    visao: visao::Visao,
+    total: i64,
+    arquivos: Vec<navegacao::Arquivo>,
+}
+
+/// Navegação: os documentos que a visão encontra (até `LIMITE_VISAO`).
+#[tauri::command]
+async fn navegar_visao(estado: State<'_, Estado>, id: i64) -> Result<ConteudoVisao, String> {
+    let conn = estado.conn.lock().map_err(|e| e.to_string())?;
+    let v = visao::obter(&conn, id).map_err(|e| e.to_string())?.ok_or("A visão não existe mais.")?;
+    let pastas = catalogo::pastas_vigiadas(&conn).map_err(|e| e.to_string())?;
+    let r = busca::buscar(&conn, &v.filtros, &pastas, LIMITE_VISAO).map_err(|e| e.to_string())?;
+    let itens: Vec<(i64, Option<i64>)> = r.documentos.iter().map(|d| (d.documento.id, d.pagina)).collect();
+    let arquivos = navegacao::arquivos_por_id(&conn, &itens).map_err(|e| e.to_string())?;
+    Ok(ConteudoVisao { visao: v, total: r.total, arquivos })
+}
+
 /// Navegação: documentos que estão direto na pasta.
 #[tauri::command]
 fn navegar_arquivos(estado: State<'_, Estado>, pasta: String) -> Result<Vec<navegacao::Arquivo>, String> {
@@ -640,6 +703,10 @@ pub fn run() {
             navegar_raizes,
             navegar_subpastas,
             navegar_arquivos,
+            listar_visoes,
+            salvar_visao,
+            excluir_visao,
+            navegar_visao,
             abrir_pasta,
             abrir_documento,
             mostrar_na_pasta,

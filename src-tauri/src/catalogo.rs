@@ -93,6 +93,16 @@ const MIGRACOES: &[&str] = &[
         tokenize = 'unicode61 remove_diacritics 2'
     );
     "#,
+    // 6: visões (buscas salvas que funcionam como pastas virtuais).
+    r#"
+    CREATE TABLE visao (
+        id          INTEGER PRIMARY KEY,
+        nome        TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        filtros     TEXT NOT NULL,  -- texto e filtros da busca, em JSON
+        criada_em   TEXT NOT NULL,
+        alterada_em TEXT NOT NULL
+    );
+    "#,
 ];
 
 /// Abre (ou cria) o catálogo no arquivo indicado e aplica as migrações pendentes.

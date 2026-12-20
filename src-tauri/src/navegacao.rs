@@ -7,7 +7,7 @@ use crate::catalogo::{self, DocumentoListado};
 use crate::conteudo;
 use crate::esquema::{EsquemaCompilado, normalizar};
 use crate::varredura::{deve_ignorar, prefixo_da_pasta};
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::path::Path;
@@ -46,6 +46,8 @@ pub struct Arquivo {
     /// Situação da leitura do conteúdo (ver `conteudo::expressao_leitura`).
     pub leitura: String,
     pub paginas: Option<i64>,
+    /// Numa visão: a página em que as palavras foram achadas no conteúdo.
+    pub pagina: Option<i64>,
 }
 
 /// Documentos presentes dentro da pasta, contados por pasta filha (pelo nome);
@@ -177,8 +179,39 @@ pub fn arquivos(conn: &Connection, pasta: &Path) -> rusqlite::Result<Vec<Arquivo
             modificado_em: modificado / 1_000_000,
             leitura,
             paginas,
+            pagina: None,
         })
         .collect())
+}
+
+/// Documentos pelo número, na ordem pedida (para a lista de uma visão). Cada um vem com a
+/// página achada no conteúdo, se houver. Os que não estão mais no catálogo são pulados.
+pub fn arquivos_por_id(conn: &Connection, itens: &[(i64, Option<i64>)]) -> rusqlite::Result<Vec<Arquivo>> {
+    let sql = format!(
+        "SELECT d.modificado_em, {}, c.paginas
+           FROM documento d LEFT JOIN conteudo c ON c.hash = d.hash
+          WHERE d.id = ?1",
+        conteudo::expressao_leitura()
+    );
+    let mut st = conn.prepare(&sql)?;
+    let ids: Vec<i64> = itens.iter().map(|i| i.0).collect();
+    let documentos = catalogo::documentos_por_id(conn, &ids)?;
+    let mut lista = Vec::with_capacity(documentos.len());
+    for documento in documentos {
+        let Some((modificado, leitura, paginas)) = st
+            .query_row([documento.id], |l| Ok((l.get::<_, i64>(0)?, l.get::<_, String>(1)?, l.get::<_, Option<i64>>(2)?)))
+            .optional()?
+        else {
+            continue;
+        };
+        let pagina = itens.iter().find(|i| i.0 == documento.id).and_then(|i| i.1);
+        let nome = Path::new(&documento.caminho)
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        lista.push(Arquivo { documento, nome, modificado_em: modificado / 1_000_000, leitura, paginas, pagina });
+    }
+    Ok(lista)
 }
 
 /// A pasta está dentro de uma das pastas vigiadas? (A tela só navega por elas.)
@@ -246,6 +279,20 @@ mod testes {
         assert_eq!(arquivos(&conn, &cli.join("20_FISCAL")).unwrap().len(), 1);
 
         let vigiadas = vec![raiz_pj.to_string_lossy().into_owned()];
+
+        // Uma visão: os filtros salvos, buscados de novo, viram a lista de arquivos.
+        let mut f = crate::busca::Filtros::default();
+        f.facetas.insert("tipo_documento".into(), vec!["DAS".into()]);
+        let id = crate::visao::salvar(&conn, None, "Guias do DAS", &f).unwrap();
+        let v = crate::visao::obter(&conn, id).unwrap().unwrap();
+        let r = crate::busca::buscar(&conn, &v.filtros, &vigiadas, 0).unwrap();
+        assert_eq!((r.total, r.documentos.len()), (1, 0), "limite 0: só a contagem");
+        let r = crate::busca::buscar(&conn, &v.filtros, &vigiadas, 10).unwrap();
+        let itens: Vec<(i64, Option<i64>)> = r.documentos.iter().map(|d| (d.documento.id, Some(3))).collect();
+        let a = arquivos_por_id(&conn, &itens).unwrap();
+        assert_eq!(a.len(), 1);
+        assert_eq!((a[0].nome.as_str(), a[0].pagina), ("2026-11_0123_DAS_GUIA.pdf", Some(3)));
+
         assert!(dentro_das_vigiadas(&mes, &vigiadas));
         assert!(dentro_das_vigiadas(&raiz_pj, &vigiadas));
         assert!(!dentro_das_vigiadas(dir.path(), &vigiadas));

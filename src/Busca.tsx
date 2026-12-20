@@ -1,5 +1,16 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { ask } from "@tauri-apps/plugin-dialog";
+import {
+  completar,
+  FILTROS_VAZIOS,
+  LEITURAS_CURTAS as LEITURAS,
+  mesmosFiltros,
+  SITUACOES,
+  type Filtros,
+  type Visao,
+  type VisaoComTotal,
+} from "./visoes";
 
 type ValorFicha = { faceta: string; valor: string; origem: string };
 type Encontrado = {
@@ -29,32 +40,6 @@ type Resultado = {
   pelo_nome: number;
   pelo_conteudo: number;
 };
-type Filtros = {
-  texto: string;
-  pasta: string | null;
-  situacao: string | null;
-  formato: string | null;
-  leitura: string | null;
-  facetas: Record<string, string[]>;
-};
-
-const SITUACOES: Record<string, { nome: string; classe: string }> = {
-  no_padrao: { nome: "No padrão", classe: "ok" },
-  fora_do_padrao: { nome: "Fora do padrão", classe: "falha" },
-  fora_do_lugar: { nome: "Fora do lugar", classe: "alerta" },
-  excecao: { nome: "Exceção", classe: "" },
-  sem_esquema: { nome: "Sem esquema", classe: "" },
-};
-
-const LEITURAS: Record<string, string> = {
-  lido: "Texto lido",
-  sem_texto: "Sem texto (imagem)",
-  protegido: "Com senha",
-  erro: "Erro de leitura",
-  pendente: "Na fila para ler",
-  nao_lido: "Formato não lido",
-};
-
 const LIMITE = 200;
 const VALORES_VISIVEIS = 8;
 /** Facetas que aparecem primeiro nos filtros. */
@@ -86,17 +71,23 @@ type Props = {
   onFechar: () => void;
   onIrPara: (d: { raiz: string; caminho: string; documentoId: number; pagina: number | null }) => void;
   versao: number;
+  /** Visão para abrir na busca (vinda da navegação, para editar). */
+  visaoInicial: Visao | null;
+  /** Avisa que uma visão foi criada, alterada ou excluída. */
+  onVisoesMudaram: () => void;
 };
 
-const TelaBusca = forwardRef<BuscaRef, Props>(function TelaBusca({ onFicha, onFechar, onIrPara, versao }, ref) {
-  const [filtros, setFiltros] = useState<Filtros>({
-    texto: "",
-    pasta: null,
-    situacao: null,
-    formato: null,
-    leitura: null,
-    facetas: {},
-  });
+const TelaBusca = forwardRef<BuscaRef, Props>(function TelaBusca(
+  { onFicha, onFechar, onIrPara, versao, visaoInicial, onVisoesMudaram },
+  ref,
+) {
+  const [filtros, setFiltros] = useState<Filtros>(() => completar(visaoInicial?.filtros ?? FILTROS_VAZIOS));
+  const [visoes, setVisoes] = useState<VisaoComTotal[]>([]);
+  // A visão aberta na busca (para atualizar em vez de criar outra).
+  const [visaoAtual, setVisaoAtual] = useState<Visao | null>(visaoInicial);
+  // Nome sendo digitado ao salvar (null = formulário fechado).
+  const [nomeVisao, setNomeVisao] = useState<string | null>(null);
+  const [comoNova, setComoNova] = useState(false);
   const [resultado, setResultado] = useState<Resultado | null>(null);
   const [erro, setErro] = useState<string | null>(null);
   const [selecionado, setSelecionado] = useState(0);
@@ -128,6 +119,60 @@ const TelaBusca = forwardRef<BuscaRef, Props>(function TelaBusca({ onFicha, onFe
   useEffect(() => {
     entrada.current?.focus();
   }, []);
+
+  // Vindo da navegação com outra visão para editar.
+  useEffect(() => {
+    if (visaoInicial) {
+      setFiltros(completar(visaoInicial.filtros));
+      setVisaoAtual(visaoInicial);
+      setNomeVisao(null);
+    }
+  }, [visaoInicial]);
+
+  function carregarVisoes() {
+    invoke<VisaoComTotal[]>("listar_visoes")
+      .then((l) => setVisoes(l ?? []))
+      .catch((e) => setErro(String(e)));
+  }
+  useEffect(carregarVisoes, [versao]);
+
+  function abrirVisao(v: Visao) {
+    setFiltros(completar(v.filtros));
+    setVisaoAtual(v);
+    setNomeVisao(null);
+    entrada.current?.focus();
+  }
+
+  async function salvarVisao() {
+    if (nomeVisao === null) return;
+    const id = visaoAtual && !comoNova ? visaoAtual.id : null;
+    try {
+      const novoId = await invoke<number>("salvar_visao", { id, nome: nomeVisao, filtros });
+      setVisaoAtual({ id: novoId, nome: nomeVisao.trim().replace(/\s+/g, " "), filtros });
+      setNomeVisao(null);
+      setErro(null);
+      carregarVisoes();
+      onVisoesMudaram();
+    } catch (e) {
+      setErro(String(e));
+    }
+  }
+
+  async function excluirVisao(v: Visao) {
+    const ok = await ask(
+      `Excluir a visão "${v.nome}"?\n\nSó a busca salva é excluída: nenhum documento é alterado.`,
+      { title: "Excluir visão", kind: "warning", okLabel: "Excluir", cancelLabel: "Cancelar" },
+    );
+    if (!ok) return;
+    try {
+      await invoke("excluir_visao", { id: v.id });
+      if (visaoAtual?.id === v.id) setVisaoAtual(null);
+      carregarVisoes();
+      onVisoesMudaram();
+    } catch (e) {
+      setErro(String(e));
+    }
+  }
 
   useEffect(() => {
     lista.current?.children[selecionado]?.scrollIntoView({ block: "nearest" });
@@ -172,7 +217,8 @@ const TelaBusca = forwardRef<BuscaRef, Props>(function TelaBusca({ onFicha, onFe
       e.preventDefault();
       executar(e.ctrlKey ? "mostrar_na_pasta" : "abrir_documento", docs[selecionado].id);
     } else if (e.key === "Escape") {
-      if (filtros.texto) setFiltros((f) => ({ ...f, texto: "" }));
+      if (nomeVisao !== null) setNomeVisao(null);
+      else if (filtros.texto) setFiltros((f) => ({ ...f, texto: "" }));
       else onFechar();
     }
   }
@@ -241,6 +287,69 @@ const TelaBusca = forwardRef<BuscaRef, Props>(function TelaBusca({ onFicha, onFe
           onKeyDown={teclas}
         />
         <button className="discreto" onClick={onFechar}>Fechar busca</button>
+      </div>
+
+      <div className="visoes-linha">
+        {visoes.length > 0 && <span className="visoes-titulo">Visões:</span>}
+        {visoes.map((v) => (
+          <span
+            key={v.id}
+            className={`visao-chip ${visaoAtual?.id === v.id ? "atual" : ""}`}
+            title={`Abrir a visão "${v.nome}"`}
+          >
+            <button className="visao-abrir" onClick={() => abrirVisao(v)}>
+              ◆ {v.nome} <span className="qtd">{v.total}</span>
+            </button>
+            <button className="visao-excluir" title="Excluir esta visão" onClick={() => excluirVisao(v)}>
+              ✕
+            </button>
+          </span>
+        ))}
+        <span className="visoes-acoes">
+          {nomeVisao === null ? (
+            visaoAtual && mesmosFiltros(visaoAtual.filtros, filtros) ? (
+              <span className="dica">Visão aberta: {visaoAtual.nome}</span>
+            ) : visaoAtual ? (
+              <>
+                <button className="pequeno" onClick={() => (setComoNova(false), setNomeVisao(visaoAtual.nome))}>
+                  Atualizar visão “{visaoAtual.nome}”
+                </button>
+                <button className="secundario pequeno" onClick={() => (setComoNova(true), setNomeVisao(""))}>
+                  Salvar como nova visão…
+                </button>
+              </>
+            ) : (
+              (filtros.texto.trim() !== "" || temFiltro) && (
+                <button className="secundario pequeno" onClick={() => (setComoNova(true), setNomeVisao(""))}>
+                  ◆ Salvar como visão…
+                </button>
+              )
+            )
+          ) : (
+            <form
+              className="visao-form"
+              onSubmit={(e) => {
+                e.preventDefault();
+                salvarVisao();
+              }}
+            >
+              <input
+                autoFocus
+                placeholder="Nome da visão (ex.: DAS 2026 – fora do padrão)"
+                value={nomeVisao}
+                maxLength={80}
+                onChange={(e) => setNomeVisao(e.target.value)}
+                onKeyDown={(e) => e.key === "Escape" && (e.stopPropagation(), setNomeVisao(null))}
+              />
+              <button className="pequeno" type="submit" disabled={!nomeVisao.trim()}>
+                {visaoAtual && !comoNova ? "Atualizar" : "Salvar"}
+              </button>
+              <button className="discreto pequeno" type="button" onClick={() => setNomeVisao(null)}>
+                Cancelar
+              </button>
+            </form>
+          )}
+        </span>
       </div>
 
       {temFiltro && (

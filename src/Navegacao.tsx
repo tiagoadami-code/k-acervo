@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { ask } from "@tauri-apps/plugin-dialog";
 import Previa from "./Previa";
+import { descrever, type Visao, type VisaoComTotal } from "./visoes";
 
 type ValorFicha = { faceta: string; valor: string; origem: string };
 type Entrada = {
@@ -29,6 +31,8 @@ type Arquivo = {
   modificado_em: number;
   leitura: string;
   paginas: number | null;
+  /** Numa visão: a página em que as palavras foram achadas. */
+  pagina: number | null;
 };
 type Rotulos = { acervo: string; facetas: Record<string, string>; tipos: Record<string, string> };
 
@@ -87,12 +91,25 @@ function data(ms: number) {
 
 type Props = {
   versao: number;
+  /** Muda quando uma visão é criada, alterada ou excluída. */
+  versaoVisoes: number;
   destino: Destino | null;
+  /** Abre a visão na busca, para mudar o texto ou os filtros. */
+  onEditarVisao: (v: Visao) => void;
+  onVisoesMudaram: () => void;
   onFicha: (id: number) => void;
   onErro: (e: string) => void;
 };
 
-export default function Navegacao({ versao, destino, onFicha, onErro }: Props) {
+export default function Navegacao({
+  versao,
+  versaoVisoes,
+  destino,
+  onEditarVisao,
+  onVisoesMudaram,
+  onFicha,
+  onErro,
+}: Props) {
   const [raizes, setRaizes] = useState<Raiz[]>([]);
   const [rotulos, setRotulos] = useState<Record<string, Rotulos | null>>({});
   const [dossie, setDossie] = useState<{ raiz: string; caminho: string } | null>(null);
@@ -109,6 +126,10 @@ export default function Navegacao({ versao, destino, onFicha, onErro }: Props) {
     localStorage.getItem(CHAVE_ABA) === "detalhes" ? "detalhes" : "previa",
   );
   const [paginaInicial, setPaginaInicial] = useState<number | null>(null);
+  const [visoes, setVisoes] = useState<VisaoComTotal[]>([]);
+  const [visaoSel, setVisaoSel] = useState<number | null>(null);
+  const [totalVisao, setTotalVisao] = useState(0);
+  const [renomeando, setRenomeando] = useState<string | null>(null);
   const [larguras, setLarguras] = useState<number[]>(() => {
     try {
       const l = JSON.parse(localStorage.getItem(CHAVE_LARGURAS) ?? "");
@@ -159,6 +180,70 @@ export default function Navegacao({ versao, destino, onFicha, onErro }: Props) {
       .catch((e) => onErro(String(e)));
   }, [versao, onErro]);
 
+  // Visões (com a contagem atual de cada uma).
+  useEffect(() => {
+    invoke<VisaoComTotal[]>("listar_visoes")
+      .then((l) => setVisoes(l ?? []))
+      .catch((e) => onErro(String(e)));
+  }, [versao, versaoVisoes, onErro]);
+
+  async function carregarVisao(id: number) {
+    try {
+      const r = await invoke<{ visao: Visao; total: number; arquivos: Arquivo[] }>("navegar_visao", { id });
+      setArquivos(r.arquivos);
+      setTotalVisao(r.total);
+    } catch (e) {
+      onErro(String(e));
+      setVisaoSel(null);
+      setArquivos([]);
+    }
+  }
+
+  // Visão alterada (na busca) ou o catálogo mudou: refaz a lista.
+  useEffect(() => {
+    if (visaoSel !== null) {
+      if (visoes.some((v) => v.id === visaoSel)) carregarVisao(visaoSel);
+      else (setVisaoSel(null), setArquivos([]), setArquivoSel(null));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visoes]);
+
+  function escolherVisao(id: number) {
+    setVisaoSel(id);
+    setDossie(null);
+    setPasta(null);
+    setArquivoSel(null);
+    setFiltroArquivo("");
+    setRenomeando(null);
+    setFoco(null);
+    carregarVisao(id);
+  }
+
+  async function excluirVisao(v: Visao) {
+    const ok = await ask(
+      `Excluir a visão "${v.nome}"?\n\nSó a busca salva é excluída: nenhum documento é alterado.`,
+      { title: "Excluir visão", kind: "warning", okLabel: "Excluir", cancelLabel: "Cancelar" },
+    );
+    if (!ok) return;
+    try {
+      await invoke("excluir_visao", { id: v.id });
+      onVisoesMudaram();
+    } catch (e) {
+      onErro(String(e));
+    }
+  }
+
+  async function renomearVisao(v: Visao) {
+    if (renomeando === null || !renomeando.trim()) return;
+    try {
+      await invoke("salvar_visao", { id: v.id, nome: renomeando, filtros: v.filtros });
+      setRenomeando(null);
+      onVisoesMudaram();
+    } catch (e) {
+      onErro(String(e));
+    }
+  }
+
   // Quando o catálogo muda: recarrega o que está aberto.
   useEffect(() => {
     if (dossie) carregarFilhos(dossie.caminho);
@@ -168,6 +253,7 @@ export default function Navegacao({ versao, destino, onFicha, onErro }: Props) {
   }, [versao]);
 
   function escolherDossie(raiz: string, caminho: string) {
+    setVisaoSel(null);
     setDossie({ raiz, caminho });
     setAbertos(new Set());
     setFiltroPasta("");
@@ -197,10 +283,10 @@ export default function Navegacao({ versao, destino, onFicha, onErro }: Props) {
     });
   }
 
-  // Vindo da busca: abre o dossiê, as pastas do caminho e seleciona o documento.
-  useEffect(() => {
-    if (!destino) return;
-    (async () => {
+  // Abre o dossiê, as pastas do caminho e seleciona o documento.
+  async function irPara(destino: Destino) {
+    {
+      setVisaoSel(null);
       const sep = separador(destino.caminho);
       const relativo = destino.caminho.slice(destino.raiz.length + 1);
       const partes = relativo.split(sep);
@@ -227,7 +313,12 @@ export default function Navegacao({ versao, destino, onFicha, onErro }: Props) {
       if (destino.pagina) setAba("previa");
       setFoco(destino.caminho);
       areas[2].current?.focus();
-    })();
+    }
+  }
+
+  // Vindo da busca.
+  useEffect(() => {
+    if (destino) irPara(destino);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [destino]);
 
@@ -306,7 +397,23 @@ export default function Navegacao({ versao, destino, onFicha, onErro }: Props) {
     [arquivos, filtroArquivo],
   );
   const arquivo = arquivos.find((a) => a.id === arquivoSel) ?? null;
-  const rot = dossie ? rotulos[dossie.raiz] : null;
+  const raizDe = (caminho: string) =>
+    raizes.find((r) => caminho.startsWith(r.pasta + separador(r.pasta)))?.pasta ?? null;
+  const raizArquivo = arquivo ? raizDe(arquivo.caminho) : null;
+  const rot = dossie ? rotulos[dossie.raiz] : raizArquivo ? rotulos[raizArquivo] : null;
+  const visao = visoes.find((v) => v.id === visaoSel) ?? null;
+  // Onde o documento está, a partir da pasta vigiada (para as listas das visões).
+  const localDe = (caminho: string) => {
+    const r = raizDe(caminho);
+    const p = pai(caminho);
+    return r ? p.slice(r.length + 1) || (rotulos[r]?.acervo ?? "") : p;
+  };
+  const visoesVisiveis = visoes.filter((v) => casa(v.nome, filtroDossie));
+  const rotuloFaceta = (f: string) => {
+    for (const r of Object.values(rotulos)) if (r?.facetas[f]) return r.facetas[f];
+    return f;
+  };
+  const nomeAcervo = (p: string) => rotulos[p]?.acervo ?? p.split(/[\\/]/).pop() ?? p;
 
   async function executar(comando: "abrir_documento" | "mostrar_na_pasta", id: number) {
     try {
@@ -318,11 +425,16 @@ export default function Navegacao({ versao, destino, onFicha, onErro }: Props) {
 
   // Teclado: ↑ ↓ escolhem, → e Enter avançam, ← volta.
   function teclasDossie(e: React.KeyboardEvent) {
-    const i = itensDossie.findIndex(
-      (x) => (x.entrada?.caminho ?? x.raiz.pasta) === dossie?.caminho,
-    );
+    // Primeiro as visões, depois os dossiês.
+    const nv = visoesVisiveis.length;
+    const i =
+      visaoSel !== null
+        ? visoesVisiveis.findIndex((v) => v.id === visaoSel)
+        : nv + itensDossie.findIndex((x) => (x.entrada?.caminho ?? x.raiz.pasta) === dossie?.caminho);
     const ir = (j: number) => {
-      const x = itensDossie[Math.max(0, Math.min(itensDossie.length - 1, j))];
+      j = Math.max(0, Math.min(nv + itensDossie.length - 1, j));
+      if (j < nv) return escolherVisao(visoesVisiveis[j].id);
+      const x = itensDossie[j - nv];
       if (x) escolherDossie(x.raiz.pasta, x.entrada?.caminho ?? x.raiz.pasta);
     };
     if (e.key === "ArrowDown") (e.preventDefault(), ir(i + 1));
@@ -354,7 +466,7 @@ export default function Navegacao({ versao, destino, onFicha, onErro }: Props) {
     const i = arquivosVisiveis.findIndex((a) => a.id === arquivoSel);
     const ir = (j: number) => {
       const a = arquivosVisiveis[Math.max(0, Math.min(arquivosVisiveis.length - 1, j))];
-      if (a) (setArquivoSel(a.id), setPaginaInicial(null), setFoco(a.caminho));
+      if (a) (setArquivoSel(a.id), setPaginaInicial(a.pagina ?? null), setFoco(a.caminho));
     };
     if (e.key === "ArrowDown") (e.preventDefault(), ir(i + 1));
     else if (e.key === "ArrowUp") (e.preventDefault(), ir(i - 1));
@@ -369,7 +481,7 @@ export default function Navegacao({ versao, destino, onFicha, onErro }: Props) {
   useEffect(() => {
     for (const a of areas) a.current?.querySelector(".escolhido")?.scrollIntoView({ block: "nearest" });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dossie, pasta, arquivoSel]);
+  }, [dossie, pasta, arquivoSel, visaoSel]);
 
   if (raizes.length === 0) {
     return (
@@ -396,6 +508,18 @@ export default function Navegacao({ versao, destino, onFicha, onErro }: Props) {
             onChange={(e) => setFiltroDossie(e.target.value)}
           />
           <div className="nav-lista" tabIndex={0} ref={areas[0]} onKeyDown={teclasDossie}>
+            {visoesVisiveis.length > 0 && <div className="nav-grupo raiz">Visões</div>}
+            {visoesVisiveis.map((v) => (
+              <div
+                key={`visao-${v.id}`}
+                className={`nav-item visao ${visaoSel === v.id ? "escolhido" : ""}`}
+                onClick={() => escolherVisao(v.id)}
+                title={descrever(v.filtros, rotuloFaceta, nomeAcervo).join(" · ")}
+              >
+                <span className="nome">◆ {v.nome}</span>
+                <span className="qtd">{v.total}</span>
+              </div>
+            ))}
             {itensDossie.map((x) => {
               const caminho = x.entrada?.caminho ?? x.raiz.pasta;
               const escolhido = dossie?.caminho === caminho;
@@ -424,16 +548,64 @@ export default function Navegacao({ versao, destino, onFicha, onErro }: Props) {
 
         {/* 2. Pastas */}
         <div className="nav-area">
-          <h3>Pastas</h3>
+          <h3>{visao ? "Visão" : "Pastas"}</h3>
           <input
             className="nav-filtro"
             placeholder="Filtrar pastas abertas…"
             value={filtroPasta}
             onChange={(e) => setFiltroPasta(e.target.value)}
             disabled={!dossie}
+            hidden={!!visao}
           />
           <div className="nav-lista" tabIndex={0} ref={areas[1]} onKeyDown={teclasPasta}>
-            {!dossie && <p className="vazio">Escolha um dossiê.</p>}
+            {visao && (
+              <div className="nav-visao">
+                {renomeando === null ? (
+                  <strong className="nome-visao">◆ {visao.nome}</strong>
+                ) : (
+                  <form
+                    className="visao-form"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      renomearVisao(visao);
+                    }}
+                  >
+                    <input
+                      autoFocus
+                      value={renomeando}
+                      maxLength={80}
+                      onChange={(e) => setRenomeando(e.target.value)}
+                      onKeyDown={(e) => e.key === "Escape" && (e.stopPropagation(), setRenomeando(null))}
+                    />
+                    <button className="pequeno" type="submit" disabled={!renomeando.trim()}>
+                      Salvar
+                    </button>
+                  </form>
+                )}
+                <p className="dica">Busca salva: os documentos aparecem onde estiverem, em qualquer pasta.</p>
+                <ul className="visao-descricao">
+                  {descrever(visao.filtros, rotuloFaceta, nomeAcervo).map((d) => (
+                    <li key={d}>{d}</li>
+                  ))}
+                  {descrever(visao.filtros, rotuloFaceta, nomeAcervo).length === 0 && <li>Todos os documentos</li>}
+                </ul>
+                <p>
+                  <strong>{totalVisao}</strong> documento{totalVisao === 1 ? "" : "s"}
+                </p>
+                <div className="botoes-detalhe">
+                  <button className="pequeno" onClick={() => onEditarVisao(visao)}>
+                    Editar na busca
+                  </button>
+                  <button className="secundario pequeno" onClick={() => setRenomeando(visao.nome)}>
+                    Renomear
+                  </button>
+                  <button className="secundario pequeno" onClick={() => excluirVisao(visao)}>
+                    Excluir
+                  </button>
+                </div>
+              </div>
+            )}
+            {!dossie && !visao && <p className="vazio">Escolha um dossiê.</p>}
             {itensPasta.map(({ entrada: e, nivel }) => (
               <div
                 key={e.caminho}
@@ -464,16 +636,24 @@ export default function Navegacao({ versao, destino, onFicha, onErro }: Props) {
         <div className="nav-area">
           <h3>
             Arquivos{" "}
-            {pasta && <span className="contagem">{arquivosVisiveis.length}</span>}
+            {(pasta || visao) && <span className="contagem">{arquivosVisiveis.length}</span>}
           </h3>
           <input
             className="nav-filtro"
             placeholder="Filtrar arquivos…"
             value={filtroArquivo}
             onChange={(e) => setFiltroArquivo(e.target.value)}
-            disabled={!pasta}
+            disabled={!pasta && !visao}
           />
           <div className="nav-lista" tabIndex={0} ref={areas[2]} onKeyDown={teclasArquivo}>
+            {visao && totalVisao > arquivos.length && (
+              <p className="dica nav-aviso">
+                Mostrando os {arquivos.length} primeiros de {totalVisao}. Afunile a visão na busca para ver os demais.
+              </p>
+            )}
+            {visao && arquivosVisiveis.length === 0 && (
+              <p className="vazio">{arquivos.length ? "Nenhum arquivo com esse nome." : "A visão não encontra nenhum documento agora."}</p>
+            )}
             {pasta && arquivosVisiveis.length === 0 && (
               <p className="vazio">
                 {arquivos.length ? "Nenhum arquivo com esse nome." : "Nenhum documento direto nesta pasta."}
@@ -485,14 +665,18 @@ export default function Navegacao({ versao, destino, onFicha, onErro }: Props) {
                 <div
                   key={a.id}
                   className={`nav-item arquivo ${arquivoSel === a.id ? "escolhido" : ""}`}
-                  onClick={() => (setArquivoSel(a.id), setPaginaInicial(null), setFoco(a.caminho))}
+                  onClick={() => (setArquivoSel(a.id), setPaginaInicial(a.pagina ?? null), setFoco(a.caminho))}
                   onDoubleClick={() => executar("abrir_documento", a.id)}
                   title={a.caminho}
                 >
                   <span className="icone" title={LEITURAS[a.leitura]}>
                     {ICONES_LEITURA[a.leitura] ?? ""}
                   </span>
-                  <span className="nome">{a.nome}</span>
+                  <span className="nome">
+                    {a.nome}
+                    {visao && <small className="local">{localDe(a.caminho)}</small>}
+                  </span>
+                  {visao && a.pagina ? <span className="pagina-achada">p. {a.pagina}</span> : null}
                   {sit && <span className={`selo ${sit.classe}`}>{sit.nome}</span>}
                 </div>
               );
@@ -533,6 +717,15 @@ export default function Navegacao({ versao, destino, onFicha, onErro }: Props) {
                 <button className="secundario" onClick={() => executar("mostrar_na_pasta", arquivo.id)}>
                   Mostrar na pasta
                 </button>
+                {visao && raizArquivo && (
+                  <button
+                    className="secundario"
+                    title="Abre a pasta do documento na navegação"
+                    onClick={() => irPara({ raiz: raizArquivo, caminho: arquivo.caminho, documentoId: arquivo.id, pagina: null })}
+                  >
+                    Ir para a pasta
+                  </button>
+                )}
                 {arquivo.situacao && (
                   <button className="secundario" onClick={() => onFicha(arquivo.id)}>
                     Ficha…
