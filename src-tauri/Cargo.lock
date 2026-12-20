@@ -1897,7 +1897,7 @@ dependencies = [
 
 [[package]]
 name = "k-acervo"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "notify",
  "pdfium-render",

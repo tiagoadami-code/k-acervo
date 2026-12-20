@@ -144,6 +144,7 @@ export default function Navegacao({ versao, destino, onFicha, onErro }: Props) {
   useEffect(() => {
     invoke<Raiz[]>("navegar_raizes")
       .then(async (r) => {
+        r = r ?? [];
         setRaizes(r);
         const rot: Record<string, Rotulos | null> = {};
         for (const x of r) rot[x.pasta] = await invoke<Rotulos | null>("rotulos_esquema", { pasta: x.pasta });

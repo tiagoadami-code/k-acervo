@@ -891,21 +891,21 @@ code {
 }
 
 /* Abas do topo */
-.abas {
+.abas-topo {
   display: flex;
   gap: 0.25rem;
   align-self: center;
   margin-left: 1rem;
 }
 
-.abas button {
+.abas-topo button {
   background: transparent;
   border: 1px solid transparent;
   color: #dbe6f3;
   padding: 0.3rem 0.8rem;
 }
 
-.abas button.ativa {
+.abas-topo button.ativa {
   background: rgba(255, 255, 255, 0.18);
   border-color: rgba(255, 255, 255, 0.35);
   color: #fff;
@@ -1133,4 +1133,9 @@ code {
 
 .nav-rodape button.discreto {
   color: #1d4e89;
+}
+
+.botao-cadastro {
+  margin-left: 0.5rem;
+  vertical-align: middle;
 }

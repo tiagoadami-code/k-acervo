@@ -342,7 +342,7 @@ function App() {
     <div className="app">
       <header className="topo">
         <h1>K-Acervo</h1>
-        <nav className="abas">
+        <nav className="abas-topo">
           <button className={tela === "navegar" ? "ativa" : ""} onClick={() => setTela("navegar")}>
             Navegar
           </button>
@@ -425,11 +425,11 @@ function App() {
                         <>
                           <strong>{p.acervo}</strong>{" "}
                           <button
-                            className="discreto pequeno"
+                            className="secundario pequeno botao-cadastro"
                             title="Facetas e tipos de documento deste acervo"
                             onClick={() => setCadastroDe(p.caminho)}
                           >
-                            Cadastro…
+                            ⚙ Cadastro do esquema…
                           </button>
                           {p.aviso_esquema && (
                             <div className="aviso-esquema">
