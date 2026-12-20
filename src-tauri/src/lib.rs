@@ -447,6 +447,9 @@ fn reler_esquema(estado: State<'_, Estado>, pasta: String) -> Result<(), String>
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        // Atualização automática: procura versões novas publicadas no GitHub (Releases).
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
         .setup(|app| {
             // O catálogo fica na pasta de dados do aplicativo
             // (no Windows: %APPDATA%\br.com.tadami.kacervo\catalogo.db).

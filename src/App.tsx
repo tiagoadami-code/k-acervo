@@ -5,6 +5,7 @@ import { ask, message, open } from "@tauri-apps/plugin-dialog";
 import TelaCadastro from "./Cadastro";
 import TelaFicha from "./Ficha";
 import TelaBusca, { type BuscaRef } from "./Busca";
+import Atualizacao from "./Atualizacao";
 import "./App.css";
 
 type InfoConteudo = {
@@ -345,7 +346,7 @@ function App() {
         >
           Buscar… <kbd>Ctrl</kbd> + <kbd>K</kbd>
         </button>
-        <span className="versao">Versão {versao}</span>
+        <Atualizacao versao={versao} />
       </header>
 
       <main className="conteudo">

@@ -241,6 +241,7 @@ Cada fase só começa quando a anterior está em uso real. **Comece pela Fase 1 
 | Busca no conteúdo (Passo 6) | O texto é lido em segundo plano, página por página, e guardado no catálogo pelo hash (`conteudo`, `conteudo_texto`). Lê PDF (PDFium 8179, `pdfium.dll` baixada na compilação e instalada junto) e TXT, XML e CSV. PDFs só com imagem ficam marcados "sem texto" até o OCR da Fase 2 | Cópias e arquivos movidos não são lidos de novo; o arquivo nunca é alterado |
 | Ordem dos resultados | Primeiro os achados pelo nome ou pela ficha; depois os achados só no texto, com trecho e página. No texto, todas as palavras precisam estar na mesma página; a consulta ao texto começa com 3 letras | Resultados mais precisos e busca rápida enquanto se digita |
 | CNPJ e CPF na busca | Digitado formatado ("60.206.015/0001-40") ou só com dígitos, o número é procurado dos dois jeitos | Nos PDFs ele aparece formatado; nos XML, só com dígitos |
+| Atualização automática | Plugin `updater` do Tauri. A cada versão nova no ramo principal, o GitHub Actions cria uma Release com o instalador assinado e o `latest.json`; o app procura ao abrir e a cada 6 horas e só atualiza quando a pessoa clica em "Atualizar agora". A chave de assinatura fica no segredo `TAURI_SIGNING_PRIVATE_KEY` do repositório (público desde 20/12/2026) | O dono não precisa baixar e instalar cada versão à mão |
 
 ## 9. Em aberto (não decidir sozinho; perguntar ao dono)
 
@@ -251,5 +252,5 @@ Cada fase só começa quando a anterior está em uso real. **Comece pela Fase 1 
 
 ## 10. Notas para o desenvolvimento
 
-- O instalador é gerado pelo workflow `.github/workflows/compilar-windows.yml` a cada envio ao GitHub; o `.exe` fica em **Actions → Artifacts**.
+- O instalador é gerado pelo workflow `.github/workflows/compilar-windows.yml` a cada envio ao GitHub; o `.exe` fica em **Actions → Artifacts**. Para uma versão chegar pela atualização automática, aumente a versão (package.json, tauri.conf.json e Cargo.toml): a Release só é criada quando a versão é nova.
 - As sessões na nuvem rodam em Linux: a lógica do núcleo é testada com `cargo test` em `src-tauri/`; a janela real é testada pelo dono no Windows, com o `.exe`.

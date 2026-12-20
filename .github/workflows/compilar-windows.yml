@@ -1,10 +1,15 @@
-# Compila o K-Acervo para Windows e publica o instalador (.exe) como artefato.
+# Compila o K-Acervo para Windows, publica o instalador (.exe) como artefato e, quando a
+# versão é nova, cria uma Release no GitHub. O app instalado procura as versões novas
+# nas Releases (arquivo latest.json) e se atualiza quando a pessoa clica em "Atualizar agora".
 name: Compilar instalador Windows
 
 on:
   push:
   pull_request:
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   windows:
@@ -42,8 +47,20 @@ jobs:
           KACERVO_PDFIUM: ${{ github.workspace }}\src-tauri\pdfium
         run: cargo test
 
+      # A chave fica no segredo TAURI_SIGNING_PRIVATE_KEY (Settings → Secrets and variables →
+      # Actions). Sem ela, o instalador sai sem assinatura de atualização e não há Release.
       - name: Gerar instalador
-        run: npx tauri build
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
+        run: |
+          if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            npx tauri build
+          else
+            echo "::warning::Segredo TAURI_SIGNING_PRIVATE_KEY ausente: sem atualização automática nesta compilação."
+            npx tauri build --config '{"bundle":{"createUpdaterArtifacts":false}}'
+          fi
 
       - name: Publicar instalador
         uses: actions/upload-artifact@v4
@@ -51,3 +68,43 @@ jobs:
           name: K-Acervo-instalador-windows
           path: src-tauri/target/release/bundle/nsis/*.exe
           if-no-files-found: error
+
+      # Só no ramo principal, com a assinatura, e se ainda não existe Release desta versão.
+      - name: Publicar versão para a atualização automática
+        if: github.event_name == 'push' && github.ref_name == github.event.repository.default_branch
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          VERSAO=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          TAG="v$VERSAO"
+          cd src-tauri/target/release/bundle/nsis
+          EXE=$(ls *.exe | head -1)
+          if [ ! -f "$EXE.sig" ]; then
+            echo "Sem assinatura de atualização: nenhuma Release criada."
+            exit 0
+          fi
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "A Release $TAG já existe: para publicar, aumente a versão."
+            exit 0
+          fi
+          NOME=$(echo "$EXE" | tr ' ' '.')
+          [ "$EXE" != "$NOME" ] && mv "$EXE" "$NOME" && mv "$EXE.sig" "$NOME.sig"
+          NOTAS=$(git log -1 --pretty=%s)
+          node -e '
+            const fs = require("fs");
+            const [versao, nome, notas, repo] = process.argv.slice(1);
+            fs.writeFileSync("latest.json", JSON.stringify({
+              version: versao,
+              notes: notas,
+              pub_date: new Date().toISOString(),
+              platforms: { "windows-x86_64": {
+                signature: fs.readFileSync(nome + ".sig", "utf8").trim(),
+                url: `https://github.com/${repo}/releases/download/v${versao}/${nome}`,
+              } },
+            }, null, 2));
+          ' "$VERSAO" "$NOME" "$NOTAS" "$GITHUB_REPOSITORY"
+          gh release create "$TAG" "$NOME" "$NOME.sig" latest.json \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "K-Acervo $VERSAO" --notes "$NOTAS"

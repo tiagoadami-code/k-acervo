@@ -1,6 +1,6 @@
 [package]
 name = "k-acervo"
-version = "0.8.1"
+version = "0.9.0"
 description = "K-Acervo: catálogo, classificação e busca de documentos"
 authors = ["Tiago Adami"]
 edition = "2024"
@@ -29,6 +29,8 @@ regex = "1.13.2"
 toml_edit = "0.25.22"
 tauri-plugin-opener = "2"
 pdfium-render = { version = "0.9.8", default-features = false, features = ["pdfium_8179", "thread_safe"] }
+tauri-plugin-updater = "2"
+tauri-plugin-process = "2"
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

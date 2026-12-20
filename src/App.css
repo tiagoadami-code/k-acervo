@@ -18,6 +18,7 @@ body {
 .topo {
   display: flex;
   align-items: baseline;
+  flex-wrap: wrap;
   gap: 0.75rem;
   padding: 0.75rem 1.25rem;
   background: #1d4e89;
@@ -853,4 +854,38 @@ code {
 
 .linha-conteudo.erro {
   color: #b42318;
+}
+
+/* Atualização automática */
+.versao-botao {
+  background: transparent;
+  border: none;
+  color: #fff;
+  padding: 0;
+  cursor: pointer;
+}
+
+.versao-botao:hover:not(:disabled) {
+  text-decoration: underline;
+  opacity: 1;
+}
+
+.atualizacao {
+  flex-basis: 100%;
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  background: #fff7d6;
+  color: #5c4400;
+  border-radius: 6px;
+  padding: 0.45rem 0.75rem;
+  font-size: 0.9rem;
+}
+
+.atualizacao > span {
+  flex: 1;
+}
+
+.atualizacao .notas {
+  color: #7a5c00;
 }
