@@ -26,8 +26,20 @@ jobs:
       - name: Instalar dependências da interface
         run: npm ci
 
+      # PDFium: a biblioteca do Chrome que lê os PDFs. Vai junto com o instalador.
+      # A versão precisa combinar com a do pdfium-render no Cargo.toml (pdfium_8179).
+      - name: Baixar PDFium
+        shell: bash
+        run: |
+          mkdir -p src-tauri/pdfium
+          curl -sfL -o pdfium.tgz https://github.com/bblanchon/pdfium-binaries/releases/download/chromium/8179/pdfium-win-x64.tgz
+          tar xzf pdfium.tgz bin/pdfium.dll
+          mv bin/pdfium.dll src-tauri/pdfium/
+
       - name: Testes do núcleo
         working-directory: src-tauri
+        env:
+          KACERVO_PDFIUM: ${{ github.workspace }}\src-tauri\pdfium
         run: cargo test
 
       - name: Gerar instalador

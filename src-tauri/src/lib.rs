@@ -4,6 +4,7 @@ mod acervo;
 mod busca;
 mod cadastro;
 mod catalogo;
+mod conteudo;
 mod esquema;
 mod ficha;
 mod varredura;
@@ -22,6 +23,7 @@ struct Estado {
     arquivo: PathBuf,
     vigia: vigia::Vigia,
     esquemas: Arc<acervo::Esquemas>,
+    leitor: conteudo::Leitor,
 }
 
 #[derive(Serialize)]
@@ -50,6 +52,10 @@ struct ModeloEsquema {
 struct InfoCatalogo {
     arquivo: String,
     total_documentos: i64,
+    /// Leitura do conteúdo (texto dos documentos).
+    conteudo: conteudo::InfoConteudo,
+    /// Se o leitor de PDF não carregou, o motivo.
+    falha_pdf: Option<String>,
 }
 
 /// Devolve a versão do aplicativo, lida do Cargo.toml na compilação.
@@ -64,6 +70,8 @@ fn info_catalogo(estado: State<'_, Estado>) -> Result<InfoCatalogo, String> {
     Ok(InfoCatalogo {
         arquivo: estado.arquivo.display().to_string(),
         total_documentos: catalogo::total_documentos(&conn).map_err(|e| e.to_string())?,
+        conteudo: conteudo::info(&conn).map_err(|e| e.to_string())?,
+        falha_pdf: estado.leitor.falha(),
     })
 }
 
@@ -160,6 +168,7 @@ async fn varrer_pasta(
 ) -> Result<varredura::Resumo, String> {
     let conn = estado.conn.clone();
     let esquemas = estado.esquemas.clone();
+    let leitor = estado.leitor.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let mut conn = conn.lock().map_err(|e| e.to_string())?;
         let mut ultimo_aviso = Instant::now() - Duration::from_secs(1);
@@ -173,6 +182,7 @@ async fn varrer_pasta(
         })?;
         let estado_esquema = esquemas.recarregar(std::path::Path::new(&resumo.pasta));
         acervo::atualizar_fichas(&mut conn, std::path::Path::new(&resumo.pasta), &estado_esquema, None)?;
+        leitor.avisar();
         Ok(resumo)
     })
     .await
@@ -364,7 +374,7 @@ struct ResultadoBusca {
     acervos: std::collections::BTreeMap<String, String>,
 }
 
-/// Busca por nome e ficha em todas as pastas vigiadas (ou numa), com filtros e contagens.
+/// Busca por nome, ficha e conteúdo em todas as pastas vigiadas (ou numa), com filtros e contagens.
 #[tauri::command]
 fn buscar(
     estado: State<'_, Estado>,
@@ -446,9 +456,17 @@ pub fn run() {
             let conn = Arc::new(Mutex::new(catalogo::abrir(&arquivo)?));
 
             let esquemas: Arc<acervo::Esquemas> = Arc::default();
+            // Leitura do conteúdo em segundo plano. O PDFium (pdfium.dll) é instalado junto
+            // com o aplicativo, na pasta dos recursos.
+            let app_leitor = app.handle().clone();
+            let leitor = conteudo::Leitor::iniciar(conn.clone(), app.path().resource_dir().ok(), move |p| {
+                let _ = app_leitor.emit("conteudo-progresso", p);
+            });
             let app_vigia = app.handle().clone();
+            let leitor_vigia = leitor.clone();
             let vigia = vigia::Vigia::iniciar(conn.clone(), esquemas.clone(), move |atualizacao| {
                 let _ = app_vigia.emit("catalogo-atualizado", atualizacao);
+                leitor_vigia.avisar();
             })?;
             // Ao abrir: vigiar cada pasta e varrê-la inteira, para captar o que mudou
             // enquanto o app estava fechado.
@@ -459,7 +477,7 @@ pub fn run() {
                     vigia.varrer_completa(&caminho);
                 }
             }
-            app.manage(Estado { conn, arquivo, vigia, esquemas });
+            app.manage(Estado { conn, arquivo, vigia, esquemas, leitor });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

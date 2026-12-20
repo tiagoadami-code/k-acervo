@@ -819,3 +819,38 @@ code {
   color: #7b8794;
   margin-bottom: 0.2rem;
 }
+
+/* Busca no conteúdo */
+.trecho {
+  font-size: 0.85rem;
+  color: #3e4c59;
+  margin: 0.15rem 0 0.3rem;
+  line-height: 1.35;
+}
+
+.trecho mark {
+  background: #fde68a;
+  color: inherit;
+  padding: 0 0.1rem;
+  border-radius: 2px;
+}
+
+.trecho .pagina {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: #1d4e89;
+  background: #e1ebf7;
+  border-radius: 3px;
+  padding: 0 0.3rem;
+  margin-right: 0.35rem;
+}
+
+.linha-conteudo {
+  font-size: 0.85rem;
+  color: #52606d;
+  margin: 0.25rem 0 0.5rem;
+}
+
+.linha-conteudo.erro {
+  color: #b42318;
+}

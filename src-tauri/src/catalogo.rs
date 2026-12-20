@@ -74,6 +74,25 @@ const MIGRACOES: &[&str] = &[
         tokenize = 'unicode61 remove_diacritics 2'
     );
     "#,
+    // 5 — conteúdo dos documentos (texto lido dos PDFs e arquivos de texto), pelo hash:
+    //     cópias e documentos movidos não são lidos de novo. Também é derivado: pode ser
+    //     apagado e lido outra vez a partir dos arquivos.
+    r#"
+    CREATE TABLE conteudo (
+        hash     TEXT PRIMARY KEY,
+        situacao TEXT    NOT NULL,  -- lido | sem_texto (imagem: precisa de OCR) | protegido | erro
+        paginas  INTEGER,
+        mensagem TEXT,
+        versao   INTEGER NOT NULL,  -- versão do leitor: quando o leitor melhora, o documento é relido
+        lido_em  TEXT    NOT NULL
+    );
+    CREATE VIRTUAL TABLE conteudo_texto USING fts5(
+        texto,             -- texto de uma página
+        hash UNINDEXED,
+        pagina UNINDEXED,  -- 1, 2, 3...; 0 = arquivo sem páginas (TXT, XML, CSV)
+        tokenize = 'unicode61 remove_diacritics 2'
+    );
+    "#,
 ];
 
 /// Abre (ou cria) o catálogo no arquivo indicado e aplica as migrações pendentes.

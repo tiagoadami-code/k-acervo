@@ -7,7 +7,20 @@ import TelaFicha from "./Ficha";
 import TelaBusca, { type BuscaRef } from "./Busca";
 import "./App.css";
 
-type InfoCatalogo = { arquivo: string; total_documentos: number };
+type InfoConteudo = {
+  lidos: number;
+  sem_texto: number;
+  protegidos: number;
+  erros: number;
+  pendentes: number;
+};
+type InfoCatalogo = {
+  arquivo: string;
+  total_documentos: number;
+  conteudo: InfoConteudo;
+  falha_pdf: string | null;
+};
+type ProgressoConteudo = { pendentes: number; lidos: number; lendo: boolean; falha_pdf: string | null };
 type PastaVigiada = {
   caminho: string;
   total_documentos: number;
@@ -117,6 +130,8 @@ function App() {
   // Muda quando o catálogo muda, para a busca refazer a consulta.
   const [versaoCatalogo, setVersaoCatalogo] = useState(0);
   const busca = useRef<BuscaRef>(null);
+  // Documentos que faltam ler (null = leitura parada).
+  const [lendo, setLendo] = useState<number | null>(null);
 
   // A pasta e o filtro selecionados também são lidos dentro do aviso do vigia.
   const selecionadaRef = useRef<string | null>(null);
@@ -169,6 +184,14 @@ function App() {
       setVersaoCatalogo((v) => v + 1);
       if (selecionadaRef.current === pasta) carregarDocumentos(pasta);
     });
+    // Leitura do conteúdo em segundo plano: ao terminar uma rodada, a busca é refeita.
+    const pararConteudo = listen<ProgressoConteudo>("conteudo-progresso", (ev) => {
+      setLendo(ev.payload.lendo ? ev.payload.pendentes : null);
+      if (!ev.payload.lendo) {
+        atualizarListas();
+        if (ev.payload.lidos > 0) setVersaoCatalogo((v) => v + 1);
+      }
+    });
     // Ctrl + K abre a busca de qualquer lugar.
     function atalho(e: KeyboardEvent) {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
@@ -181,6 +204,7 @@ function App() {
     return () => {
       pararProgresso.then((f) => f());
       pararVigia.then((f) => f());
+      pararConteudo.then((f) => f());
       window.removeEventListener("keydown", atalho);
     };
   }, []);
@@ -346,6 +370,7 @@ function App() {
             arquivos: nada é movido, renomeado ou apagado. Mudanças nas pastas vigiadas entram no
             catálogo sozinhas, poucos segundos depois.
           </p>
+          {info && <LinhaConteudo info={info} lendo={lendo} />}
 
           {pastas.length === 0 ? (
             <p className="vazio">Nenhuma pasta vigiada ainda.</p>
@@ -658,6 +683,29 @@ function App() {
           : "Abrindo catálogo…"}
       </footer>
     </div>
+  );
+}
+
+/** Situação da leitura do texto dos documentos (para a busca no conteúdo). */
+function LinhaConteudo({ info, lendo }: { info: InfoCatalogo; lendo: number | null }) {
+  const c = info.conteudo;
+  const total = c.lidos + c.sem_texto + c.protegidos + c.erros + c.pendentes;
+  if (total === 0) return null;
+  const partes: string[] = [`${c.lidos} com texto lido`];
+  if (c.sem_texto) partes.push(`${c.sem_texto} sem texto (imagem: precisam de OCR, previsto para a Fase 2)`);
+  if (c.protegidos) partes.push(`${c.protegidos} com senha`);
+  if (c.erros) partes.push(`${c.erros} com erro de leitura`);
+  const faltam = lendo ?? c.pendentes;
+  return (
+    <p className={`linha-conteudo ${info.falha_pdf ? "erro" : ""}`}>
+      <strong>Conteúdo:</strong> {partes.join(" · ")}
+      {faltam > 0 && (lendo !== null ? ` · lendo… faltam ${faltam}` : ` · ${faltam} na fila`)}
+      {info.falha_pdf && (
+        <>
+          <br />O leitor de PDF não carregou, então o texto dos PDFs não será lido: {info.falha_pdf}
+        </>
+      )}
+    </p>
   );
 }
 

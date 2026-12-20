@@ -474,7 +474,7 @@ fn data_modificacao(meta: &Metadata) -> i64 {
 
 /// Arquivo do OneDrive/Google Drive que está só na nuvem (marcador, sem o conteúdo no disco).
 #[cfg(windows)]
-fn somente_na_nuvem(meta: &Metadata) -> bool {
+pub(crate) fn somente_na_nuvem(meta: &Metadata) -> bool {
     use std::os::windows::fs::MetadataExt;
     const OFFLINE: u32 = 0x0000_1000;
     const RECALL_ON_OPEN: u32 = 0x0004_0000;
@@ -483,7 +483,7 @@ fn somente_na_nuvem(meta: &Metadata) -> bool {
 }
 
 #[cfg(not(windows))]
-fn somente_na_nuvem(_meta: &Metadata) -> bool {
+pub(crate) fn somente_na_nuvem(_meta: &Metadata) -> bool {
     false
 }
 

@@ -6,12 +6,15 @@
 //!
 //! Tolerância: acentos e maiúsculas são ignorados, e cada palavra digitada vale como começo
 //! de palavra ("insc" acha "inscrição"). Todas as palavras precisam aparecer.
+//!
+//! O conteúdo (texto dos PDFs, lido por `conteudo`) fica noutro índice, uma linha por página.
 
 use crate::catalogo::{self, DocumentoListado};
+use crate::conteudo;
 use crate::varredura::prefixo_da_pasta;
 use rusqlite::{Connection, params, params_from_iter, types::Value};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Grava (ou regrava) a linha do documento no índice.
 pub fn indexar(conn: &Connection, id: i64, relativo: &str, ficha: &str) -> rusqlite::Result<()> {
@@ -39,6 +42,11 @@ pub fn consulta_fts(texto: &str) -> Option<String> {
     (!palavras.is_empty()).then(|| palavras.join(" "))
 }
 
+/// Letras digitadas a partir das quais o conteúdo também é consultado.
+const MINIMO_LETRAS_CONTEUDO: usize = 3;
+/// Teto de páginas achadas no conteúdo (as mais relevantes), para a busca não travar.
+const MAXIMO_PAGINAS_ACHADAS: usize = 20_000;
+
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct Filtros {
     #[serde(default)]
@@ -59,6 +67,12 @@ pub struct DocumentoEncontrado {
     pub documento: DocumentoListado,
     /// Pasta vigiada em que o documento está.
     pub pasta: String,
+    /// Se as palavras foram achadas no texto: o trecho (palavras entre as marcas
+    /// `conteudo::MARCA_INICIO` e `MARCA_FIM`) e a página (0 = arquivo sem páginas).
+    pub trecho: Option<String>,
+    pub pagina: Option<i64>,
+    /// Quantas páginas têm todas as palavras.
+    pub paginas_achadas: i64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -75,24 +89,20 @@ pub struct Resultado {
     pub facetas: BTreeMap<String, Vec<Contagem>>,
     pub situacoes: Vec<Contagem>,
     pub pastas: Vec<Contagem>,
+    /// Quantos foram achados pelo nome ou pela ficha, e quantos só pelo conteúdo.
+    pub pelo_nome: i64,
+    pub pelo_conteudo: i64,
 }
 
-/// Procura nos documentos presentes das pastas vigiadas.
+/// Procura nos documentos presentes das pastas vigiadas: pelo nome, pela ficha e pelo
+/// conteúdo. Primeiro vêm os achados pelo nome ou pela ficha; depois, os achados só no texto.
+/// No texto, todas as palavras precisam estar na mesma página.
 pub fn buscar(
     conn: &Connection,
     filtros: &Filtros,
     pastas_vigiadas: &[String],
     limite: usize,
 ) -> rusqlite::Result<Resultado> {
-    let mut sql = String::from("SELECT d.id, d.caminho FROM documento d");
-    let mut args: Vec<Value> = Vec::new();
-    let consulta = consulta_fts(&filtros.texto);
-    if let Some(q) = &consulta {
-        sql.push_str(" JOIN busca ON busca.rowid = d.id AND busca MATCH ?");
-        args.push(Value::Text(q.clone()));
-    }
-    sql.push_str(" WHERE d.ausente_desde IS NULL");
-
     // Só dentro das pastas vigiadas (ou da escolhida).
     let pastas: Vec<&String> = match &filtros.pasta {
         Some(p) => pastas_vigiadas.iter().filter(|x| *x == p).collect(),
@@ -105,27 +115,31 @@ pub fn buscar(
             facetas: BTreeMap::new(),
             situacoes: Vec::new(),
             pastas: Vec::new(),
+            pelo_nome: 0,
+            pelo_conteudo: 0,
         });
     }
     let prefixos: Vec<(String, String)> =
         pastas.iter().map(|p| ((*p).clone(), prefixo_da_pasta(p))).collect();
-    sql.push_str(" AND (");
+
+    // Condições dos filtros, comuns às duas consultas.
+    let mut cond = String::from(" WHERE d.ausente_desde IS NULL AND (");
+    let mut cond_args: Vec<Value> = Vec::new();
     for (i, (_, prefixo)) in prefixos.iter().enumerate() {
         if i > 0 {
-            sql.push_str(" OR ");
+            cond.push_str(" OR ");
         }
-        sql.push_str("substr(d.caminho, 1, ?) = ?");
-        args.push(Value::Integer(prefixo.chars().count() as i64));
-        args.push(Value::Text(prefixo.clone()));
+        cond.push_str("substr(d.caminho, 1, ?) = ?");
+        cond_args.push(Value::Integer(prefixo.chars().count() as i64));
+        cond_args.push(Value::Text(prefixo.clone()));
     }
-    sql.push(')');
-
+    cond.push(')');
     if let Some(s) = &filtros.situacao {
         if s == "sem_esquema" {
-            sql.push_str(" AND d.situacao IS NULL");
+            cond.push_str(" AND d.situacao IS NULL");
         } else {
-            sql.push_str(" AND d.situacao = ?");
-            args.push(Value::Text(s.clone()));
+            cond.push_str(" AND d.situacao = ?");
+            cond_args.push(Value::Text(s.clone()));
         }
     }
     for (faceta, valores) in &filtros.facetas {
@@ -133,19 +147,74 @@ pub fn buscar(
             continue;
         }
         let marcas = vec!["?"; valores.len()].join(", ");
-        sql.push_str(&format!(
+        cond.push_str(&format!(
             " AND d.id IN (SELECT documento_id FROM ficha WHERE faceta = ? AND valor IN ({marcas}))"
         ));
-        args.push(Value::Text(faceta.clone()));
-        args.extend(valores.iter().map(|v| Value::Text(v.clone())));
+        cond_args.push(Value::Text(faceta.clone()));
+        cond_args.extend(valores.iter().map(|v| Value::Text(v.clone())));
     }
-    sql.push_str(if consulta.is_some() { " ORDER BY bm25(busca, 10.0, 2.0, 5.0), d.caminho" } else { " ORDER BY d.caminho" });
 
-    let encontrados: Vec<(i64, String)> = {
+    let consulta = consulta_fts(&filtros.texto);
+    let com_consulta = |q: &str| -> Vec<Value> {
+        let mut a = vec![Value::Text(q.to_string())];
+        a.extend(cond_args.iter().cloned());
+        a
+    };
+
+    // Pelo nome e pela ficha.
+    let pelo_nome: Vec<(i64, String)> = {
+        let (sql, args) = match &consulta {
+            Some(q) => (
+                format!(
+                    "SELECT d.id, d.caminho FROM documento d
+                       JOIN busca ON busca.rowid = d.id AND busca MATCH ?{cond}
+                      ORDER BY bm25(busca, 10.0, 2.0, 5.0), d.caminho"
+                ),
+                com_consulta(q),
+            ),
+            None => (
+                format!("SELECT d.id, d.caminho FROM documento d{cond} ORDER BY d.caminho"),
+                cond_args.clone(),
+            ),
+        };
         let mut st = conn.prepare(&sql)?;
         let linhas = st.query_map(params_from_iter(args.iter()), |l| Ok((l.get(0)?, l.get(1)?)))?;
         linhas.collect::<rusqlite::Result<_>>()?
     };
+
+    // Pelo conteúdo: uma linha por página achada, da mais relevante para a menos.
+    // Só a partir de 3 letras: "d" acharia quase todas as páginas.
+    let letras = filtros.texto.chars().filter(|c| c.is_alphanumeric()).count();
+    let pelo_texto: Vec<(i64, String, i64, i64)> = match &consulta {
+        Some(q) if letras >= MINIMO_LETRAS_CONTEUDO => {
+            let sql = format!(
+                "SELECT d.id, d.caminho, conteudo_texto.rowid, conteudo_texto.pagina
+                   FROM conteudo_texto JOIN documento d ON d.hash = conteudo_texto.hash{cond}
+                    AND conteudo_texto MATCH ?
+                  ORDER BY bm25(conteudo_texto) LIMIT {MAXIMO_PAGINAS_ACHADAS}"
+            );
+            let mut args = cond_args.clone();
+            args.push(Value::Text(q.clone()));
+            let mut st = conn.prepare(&sql)?;
+            let linhas = st.query_map(params_from_iter(args.iter()), |l| {
+                Ok((l.get(0)?, l.get(1)?, l.get(2)?, l.get(3)?))
+            })?;
+            linhas.collect::<rusqlite::Result<_>>()?
+        }
+        _ => Vec::new(),
+    };
+
+    let total_pelo_nome = pelo_nome.len() as i64;
+    let mut encontrados = pelo_nome;
+    let mut ja: HashSet<i64> = encontrados.iter().map(|(id, _)| *id).collect();
+    // Documento → (linha da melhor página, página, quantas páginas).
+    let mut no_texto: HashMap<i64, (i64, i64, i64)> = HashMap::new();
+    for (id, caminho, rowid, pagina) in pelo_texto {
+        no_texto.entry(id).and_modify(|e| e.2 += 1).or_insert((rowid, pagina, 1));
+        if ja.insert(id) {
+            encontrados.push((id, caminho));
+        }
+    }
 
     // Guarda o conjunto encontrado numa tabela temporária, para as contagens.
     conn.execute_batch(
@@ -194,13 +263,17 @@ pub fn buscar(
     }
 
     let primeiros: Vec<i64> = encontrados.iter().take(limite).map(|(id, _)| *id).collect();
-    let documentos = catalogo::documentos_por_id(conn, &primeiros)?
-        .into_iter()
-        .map(|d| {
-            let pasta = pasta_de(&d.caminho);
-            DocumentoEncontrado { documento: d, pasta }
-        })
-        .collect();
+    let mut documentos = Vec::with_capacity(primeiros.len());
+    for d in catalogo::documentos_por_id(conn, &primeiros)? {
+        let pasta = pasta_de(&d.caminho);
+        let (trecho, pagina, paginas_achadas) = match (no_texto.get(&d.id), &consulta) {
+            (Some(&(rowid, pagina, n)), Some(q)) => {
+                (conteudo::trecho(conn, rowid, q)?, Some(pagina), n)
+            }
+            _ => (None, None, 0),
+        };
+        documentos.push(DocumentoEncontrado { documento: d, pasta, trecho, pagina, paginas_achadas });
+    }
 
     Ok(Resultado {
         total: encontrados.len() as i64,
@@ -211,6 +284,8 @@ pub fn buscar(
             .into_iter()
             .map(|(valor, quantidade)| Contagem { valor, quantidade })
             .collect(),
+        pelo_nome: total_pelo_nome,
+        pelo_conteudo: encontrados.len() as i64 - total_pelo_nome,
     })
 }
 
@@ -327,5 +402,44 @@ mod testes {
         fs::remove_file(c.raiz.join("0123 - EMPRESA EXEMPLO/00_PERMANENTE/01_CADASTRO/Inscrição Estadual.pdf")).unwrap();
         varredura::varrer(&mut c.conn, &c.raiz, |_| {}).unwrap();
         assert_eq!(achar(&c, texto("sefaz")).total, 0, "ausente não aparece");
+    }
+
+    #[test]
+    fn acha_pelo_conteudo_com_trecho_e_pagina() {
+        let Some(l) = conteudo::testes::leitor() else { return };
+        let mut c = cenario();
+        let pdf = conteudo::testes::pdf_com_paginas(
+            l,
+            &["Lei Complementar", "O split payment ocorre no pagamento", "Split payment de novo"],
+        );
+        let cad = c.raiz.join("0123 - EMPRESA EXEMPLO/00_PERMANENTE/01_CADASTRO");
+        fs::write(cad.join("Norma.pdf"), &pdf).unwrap();
+        fs::write(cad.join("Nota.txt"), "Lembrete: pedir o recibo da DAS").unwrap();
+        varredura::varrer(&mut c.conn, &c.raiz, |_| {}).unwrap();
+        let conn = std::sync::Arc::new(std::sync::Mutex::new(c.conn));
+        conteudo::rodada(&conn, l, &|_| {});
+        c.conn = std::sync::Arc::into_inner(conn).unwrap().into_inner().unwrap();
+
+        let r = achar(&c, texto("split pagamento"));
+        assert_eq!((r.total, r.pelo_nome, r.pelo_conteudo), (1, 0, 1));
+        let d = &r.documentos[0];
+        assert!(d.documento.caminho.ends_with("Norma.pdf"));
+        assert_eq!(d.pagina, Some(2), "as duas palavras só estão juntas na página 2");
+        assert_eq!(d.paginas_achadas, 1);
+        let t = d.trecho.as_deref().unwrap();
+        assert!(t.contains(&format!("{}split{}", conteudo::MARCA_INICIO, conteudo::MARCA_FIM)), "{t:?}");
+        assert_eq!(achar(&c, texto("split payment")).documentos[0].paginas_achadas, 2);
+
+        // Achado pelo nome vem antes do achado só no texto; arquivo de texto não tem página.
+        let r = achar(&c, texto("das"));
+        assert_eq!((r.pelo_nome, r.pelo_conteudo), (1, 1));
+        assert_eq!(achar(&c, texto("da")).pelo_conteudo, 0, "menos de 3 letras: só nome e ficha");
+        assert!(r.documentos[0].documento.caminho.ends_with("DAS_GUIA.pdf"));
+        assert_eq!(r.documentos[1].pagina, Some(0));
+
+        // Os filtros valem também para o conteúdo.
+        let mut f = texto("split");
+        f.situacao = Some("no_padrao".into());
+        assert_eq!(achar(&c, f).total, 0);
     }
 }

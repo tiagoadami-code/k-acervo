@@ -11,6 +11,9 @@ type Encontrado = {
   motivo: string | null;
   ficha: ValorFicha[];
   pasta: string;
+  trecho: string | null;
+  pagina: number | null;
+  paginas_achadas: number;
 };
 type Contagem = { valor: string; quantidade: number };
 type Resultado = {
@@ -21,6 +24,8 @@ type Resultado = {
   pastas: Contagem[];
   rotulos: { facetas: Record<string, string>; tipos: Record<string, string> };
   acervos: Record<string, string>;
+  pelo_nome: number;
+  pelo_conteudo: number;
 };
 type Filtros = {
   texto: string;
@@ -41,6 +46,18 @@ const LIMITE = 200;
 const VALORES_VISIVEIS = 8;
 /** Facetas que aparecem primeiro nos filtros. */
 const PRIMEIRAS = ["tipo_documento", "dossie"];
+
+/** Trecho do conteúdo, com as palavras achadas (entre \u0001 e \u0002) destacadas. */
+function Trecho({ texto }: { texto: string }) {
+  const partes = texto.replace(/\s+/g, " ").split(/(\u0001[^\u0002]*\u0002)/);
+  return (
+    <>
+      {partes.map((p, i) =>
+        p.startsWith("\u0001") ? <mark key={i}>{p.slice(1, -1)}</mark> : <span key={i}>{p}</span>,
+      )}
+    </>
+  );
+}
 
 function separar(caminho: string, pasta: string) {
   const relativo = caminho.startsWith(pasta)
@@ -194,7 +211,7 @@ const TelaBusca = forwardRef<BuscaRef, Props>(function TelaBusca({ onFicha, onFe
         <input
           ref={entrada}
           className="busca-entrada"
-          placeholder="Buscar por nome, cliente, tipo de documento, competência… (Ctrl + K)"
+          placeholder="Buscar por nome, cliente, tipo de documento, competência ou texto do documento… (Ctrl + K)"
           value={filtros.texto}
           onChange={(e) => setFiltros((f) => ({ ...f, texto: e.target.value }))}
           onKeyDown={teclas}
@@ -278,6 +295,8 @@ const TelaBusca = forwardRef<BuscaRef, Props>(function TelaBusca({ onFicha, onFe
                   ? "1 documento"
                   : `${resultado.total} documentos` +
                     (resultado.total > LIMITE ? ` (mostrando os ${LIMITE} primeiros)` : "")}
+              {resultado.pelo_conteudo > 0 &&
+                ` · ${resultado.pelo_nome} pelo nome ou ficha, ${resultado.pelo_conteudo} só pelo conteúdo`}
               {resultado.total > 0 &&
                 " · ↑ ↓ para escolher · Enter abre · Ctrl + Enter mostra na pasta"}
             </p>
@@ -300,6 +319,17 @@ const TelaBusca = forwardRef<BuscaRef, Props>(function TelaBusca({ onFicha, onFe
                             {resultado.acervos[d.pasta] ? `${resultado.acervos[d.pasta]} · ` : ""}
                             {pastas}
                           </span>
+                          {d.trecho && (
+                            <div className="trecho">
+                              {d.pagina ? (
+                                <span className="pagina">
+                                  p. {d.pagina}
+                                  {d.paginas_achadas > 1 && ` (+${d.paginas_achadas - 1})`}
+                                </span>
+                              ) : null}
+                              <Trecho texto={d.trecho} />
+                            </div>
+                          )}
                           <div className="ficha">
                             {d.ficha
                               .filter((v) => v.faceta !== "dossie")

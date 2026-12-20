@@ -22,3 +22,6 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# PDFium (baixado na compilação; ver .github/workflows)
+src-tauri/pdfium/
