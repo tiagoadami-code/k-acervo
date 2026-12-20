@@ -15,7 +15,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -78,6 +78,11 @@ impl LeitorPdf {
 
     pub fn disponivel(&self) -> bool {
         self.pdfium.is_some()
+    }
+
+    /// O PDFium carregado, para a pré-visualização.
+    pub(crate) fn pdfium(&self) -> Option<&Pdfium> {
+        self.pdfium.as_ref()
     }
 
     /// Lê o texto de cada página do PDF.
@@ -365,26 +370,21 @@ pub struct Progresso {
 #[derive(Clone)]
 pub struct Leitor {
     aviso: Sender<()>,
-    /// Motivo de o PDFium não ter carregado (preenchido quando a tarefa começa).
+    /// Motivo de o PDFium não ter carregado.
     falha: Arc<Mutex<Option<String>>>,
 }
 
 impl Leitor {
     pub fn iniciar(
         conn: Arc<Mutex<Connection>>,
-        pasta_pdfium: Option<PathBuf>,
+        leitor: Arc<LeitorPdf>,
         ao_progresso: impl Fn(Progresso) + Send + 'static,
     ) -> Leitor {
         let (aviso, chegada) = mpsc::channel::<()>();
-        let falha: Arc<Mutex<Option<String>>> = Arc::default();
-        let falha_tarefa = falha.clone();
+        let falha = Arc::new(Mutex::new(leitor.falha.clone()));
         std::thread::Builder::new()
             .name("leitura-conteudo".into())
             .spawn(move || {
-                let leitor = LeitorPdf::carregar(pasta_pdfium.as_deref());
-                if let Ok(mut f) = falha_tarefa.lock() {
-                    f.clone_from(&leitor.falha);
-                }
                 loop {
                     rodada(&conn, &leitor, &ao_progresso);
                     match chegada.recv_timeout(Duration::from_secs(60)) {
@@ -477,7 +477,7 @@ pub mod testes {
     pub fn leitor() -> Option<&'static LeitorPdf> {
         static LEITOR: OnceLock<LeitorPdf> = OnceLock::new();
         let l = LEITOR.get_or_init(|| {
-            let pasta = std::env::var_os("KACERVO_PDFIUM").map(PathBuf::from);
+            let pasta = std::env::var_os("KACERVO_PDFIUM").map(std::path::PathBuf::from);
             LeitorPdf::carregar(pasta.as_deref())
         });
         if !l.disponivel() {
@@ -487,6 +487,11 @@ pub mod testes {
             return None;
         }
         Some(l)
+    }
+
+    /// Um leitor sem PDFium (não tenta carregar a biblioteca).
+    pub fn leitor_vazio() -> LeitorPdf {
+        LeitorPdf { pdfium: None, falha: Some("sem PDFium (teste)".into()) }
     }
 
     /// Cria um PDF com um texto por página.

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import Previa from "./Previa";
 
 type ValorFicha = { faceta: string; valor: string; origem: string };
 type Entrada = {
@@ -31,8 +32,8 @@ type Arquivo = {
 };
 type Rotulos = { acervo: string; facetas: Record<string, string>; tipos: Record<string, string> };
 
-/** Onde ir, vindo da busca: a pasta vigiada e o caminho do documento. */
-export type Destino = { raiz: string; caminho: string; documentoId: number };
+/** Onde ir, vindo da busca: a pasta vigiada, o caminho do documento e a página achada. */
+export type Destino = { raiz: string; caminho: string; documentoId: number; pagina: number | null };
 
 const SITUACOES: Record<string, { nome: string; classe: string }> = {
   no_padrao: { nome: "No padrão", classe: "ok" },
@@ -58,7 +59,8 @@ const ICONES_LEITURA: Record<string, string> = {
 };
 
 const CHAVE_LARGURAS = "kacervo.navegacao.larguras";
-const LARGURAS_PADRAO = [260, 300, 0, 360]; // a 3ª (arquivos) ocupa o resto
+const CHAVE_ABA = "kacervo.navegacao.aba";
+const LARGURAS_PADRAO = [240, 260, 0, 480]; // a 3ª (arquivos) ocupa o resto
 const MINIMO = 160;
 
 function semAcento(s: string) {
@@ -103,6 +105,10 @@ export default function Navegacao({ versao, destino, onFicha, onErro }: Props) {
   const [filtroPasta, setFiltroPasta] = useState("");
   const [filtroArquivo, setFiltroArquivo] = useState("");
   const [foco, setFoco] = useState<string | null>(null); // caminho mostrado no rodapé
+  const [aba, setAba] = useState<"previa" | "detalhes">(() =>
+    localStorage.getItem(CHAVE_ABA) === "detalhes" ? "detalhes" : "previa",
+  );
+  const [paginaInicial, setPaginaInicial] = useState<number | null>(null);
   const [larguras, setLarguras] = useState<number[]>(() => {
     try {
       const l = JSON.parse(localStorage.getItem(CHAVE_LARGURAS) ?? "");
@@ -217,6 +223,8 @@ export default function Navegacao({ versao, destino, onFicha, onErro }: Props) {
       setPasta(destinoPasta);
       await carregarArquivos(destinoPasta);
       setArquivoSel(destino.documentoId);
+      setPaginaInicial(destino.pagina);
+      if (destino.pagina) setAba("previa");
       setFoco(destino.caminho);
       areas[2].current?.focus();
     })();
@@ -346,7 +354,7 @@ export default function Navegacao({ versao, destino, onFicha, onErro }: Props) {
     const i = arquivosVisiveis.findIndex((a) => a.id === arquivoSel);
     const ir = (j: number) => {
       const a = arquivosVisiveis[Math.max(0, Math.min(arquivosVisiveis.length - 1, j))];
-      if (a) (setArquivoSel(a.id), setFoco(a.caminho));
+      if (a) (setArquivoSel(a.id), setPaginaInicial(null), setFoco(a.caminho));
     };
     if (e.key === "ArrowDown") (e.preventDefault(), ir(i + 1));
     else if (e.key === "ArrowUp") (e.preventDefault(), ir(i - 1));
@@ -477,7 +485,7 @@ export default function Navegacao({ versao, destino, onFicha, onErro }: Props) {
                 <div
                   key={a.id}
                   className={`nav-item arquivo ${arquivoSel === a.id ? "escolhido" : ""}`}
-                  onClick={() => (setArquivoSel(a.id), setFoco(a.caminho))}
+                  onClick={() => (setArquivoSel(a.id), setPaginaInicial(null), setFoco(a.caminho))}
                   onDoubleClick={() => executar("abrir_documento", a.id)}
                   title={a.caminho}
                 >
@@ -493,11 +501,30 @@ export default function Navegacao({ versao, destino, onFicha, onErro }: Props) {
         </div>
         <div className="divisoria" onMouseDown={(e) => arrastar(2, e)} />
 
-        {/* 4. Detalhes (a pré-visualização chega na próxima parte) */}
+        {/* 4. Pré-visualização e detalhes */}
         <div className="nav-area detalhes">
-          <h3>Detalhes</h3>
+          <div className="nav-abas" role="tablist">
+            {(["previa", "detalhes"] as const).map((a) => (
+              <button
+                key={a}
+                role="tab"
+                aria-selected={aba === a}
+                className={aba === a ? "ativa" : ""}
+                onClick={() => (setAba(a), localStorage.setItem(CHAVE_ABA, a))}
+              >
+                {a === "previa" ? "Pré-visualização" : "Detalhes"}
+              </button>
+            ))}
+          </div>
           {!arquivo ? (
             <p className="vazio">Escolha um arquivo.</p>
+          ) : aba === "previa" ? (
+            <Previa
+              documentoId={arquivo.id}
+              versaoArquivo={`${arquivo.modificado_em}-${arquivo.tamanho}`}
+              pagina={paginaInicial}
+              onAbrir={() => executar("abrir_documento", arquivo.id)}
+            />
           ) : (
             <div className="nav-detalhes">
               <strong className="nome-detalhe">{arquivo.nome}</strong>
@@ -550,7 +577,6 @@ export default function Navegacao({ versao, destino, onFicha, onErro }: Props) {
                   </tr>
                 </tbody>
               </table>
-              <p className="dica">A pré-visualização do documento chega na próxima versão.</p>
             </div>
           )}
         </div>

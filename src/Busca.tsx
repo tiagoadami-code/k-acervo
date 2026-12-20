@@ -84,7 +84,7 @@ export type BuscaRef = { focar: () => void };
 type Props = {
   onFicha: (id: number) => void;
   onFechar: () => void;
-  onIrPara: (d: { raiz: string; caminho: string; documentoId: number }) => void;
+  onIrPara: (d: { raiz: string; caminho: string; documentoId: number; pagina: number | null }) => void;
   versao: number;
 };
 
@@ -427,7 +427,7 @@ const TelaBusca = forwardRef<BuscaRef, Props>(function TelaBusca({ onFicha, onFe
                           <button
                             className="secundario pequeno"
                             title="Mostrar o documento na navegação (dossiê, pasta e arquivo)"
-                            onClick={() => onIrPara({ raiz: d.pasta, caminho: d.caminho, documentoId: d.id })}
+                            onClick={() => onIrPara({ raiz: d.pasta, caminho: d.caminho, documentoId: d.id, pagina: d.pagina })}
                           >
                             Ir para
                           </button>

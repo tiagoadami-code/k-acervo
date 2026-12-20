@@ -1139,3 +1139,127 @@ code {
   margin-left: 0.5rem;
   vertical-align: middle;
 }
+
+/* Navegação: abas da 4ª área */
+.nav-abas {
+  display: flex;
+  gap: 0.2rem;
+  padding: 0.35rem 0.5rem 0;
+  border-bottom: 1px solid #e4e7eb;
+}
+
+.nav-abas button {
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  padding: 0.3rem 0.6rem;
+  font-size: 0.8rem;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: #7b8794;
+  box-shadow: none;
+}
+
+.nav-abas button:hover {
+  color: #1d4e89;
+  background: none;
+}
+
+.nav-abas button.ativa {
+  color: #1d4e89;
+  border-bottom-color: #1d4e89;
+  font-weight: 700;
+}
+
+.nav-area.detalhes .nav-detalhes {
+  padding-top: 0.6rem;
+}
+
+/* Pré-visualização */
+.previa {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.previa-barra {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.3rem 0.5rem;
+  font-size: 0.82rem;
+  color: #52606d;
+}
+
+.previa-pagina input {
+  width: 3.6rem;
+  padding: 0.1rem 0.3rem;
+  font-size: 0.82rem;
+  text-align: right;
+}
+
+.previa-zoom {
+  display: flex;
+  gap: 0.2rem;
+  margin-left: auto;
+}
+
+.previa-zoom button {
+  min-width: 2rem;
+  padding: 0.15rem 0.45rem;
+}
+
+.previa-rolagem {
+  flex: 1;
+  overflow: auto;
+  background: #e9edf2;
+  padding: 12px 0;
+  outline: none;
+}
+
+.previa-rolagem:focus-visible {
+  box-shadow: inset 0 0 0 2px #9db8dc;
+}
+
+.previa-folha {
+  position: relative;
+  margin: 0 auto 12px;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(31, 41, 51, 0.25);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.previa-folha img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  user-select: none;
+}
+
+.previa-numero {
+  color: #cbd2d9;
+  font-size: 1.6rem;
+}
+
+.previa-imagem {
+  display: block;
+  margin: 0 auto;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(31, 41, 51, 0.25);
+}
+
+.previa-aviso {
+  padding: 0.75rem;
+  font-size: 0.86rem;
+  color: #52606d;
+}
+
+.previa-zoom button:first-child {
+  margin-right: 0.4rem;
+}

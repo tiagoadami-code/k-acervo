@@ -8,6 +8,7 @@ mod conteudo;
 mod esquema;
 mod ficha;
 mod navegacao;
+mod previa;
 mod varredura;
 mod vigia;
 
@@ -25,6 +26,8 @@ struct Estado {
     vigia: vigia::Vigia,
     esquemas: Arc<acervo::Esquemas>,
     leitor: conteudo::Leitor,
+    /// O PDFium, compartilhado entre a leitura do conteúdo e a pré-visualização.
+    pdf: Arc<conteudo::LeitorPdf>,
 }
 
 #[derive(Serialize)]
@@ -487,6 +490,81 @@ fn mostrar_na_pasta(estado: State<'_, Estado>, documento_id: i64) -> Result<(), 
     tauri_plugin_opener::reveal_item_in_dir(&caminho).map_err(|e| e.to_string())
 }
 
+/// Diz se o documento tem pré-visualização (PDF ou imagem) e, no PDF, as páginas.
+/// `abrir_da_nuvem`: a pessoa pediu para mostrar um arquivo que está só na nuvem.
+#[tauri::command]
+async fn info_previa(
+    estado: State<'_, Estado>,
+    documento_id: i64,
+    abrir_da_nuvem: bool,
+) -> Result<previa::InfoPrevia, String> {
+    let caminho = caminho_do_documento(&estado, documento_id)?;
+    let pdf = estado.pdf.clone();
+    tauri::async_runtime::spawn_blocking(move || previa::info(&pdf, &caminho, abrir_da_nuvem))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Atende os pedidos da tela ao endereço interno da pré-visualização. Só entrega documentos
+/// do catálogo, procurados pelo número (nunca por um caminho vindo da tela):
+/// `/pagina?doc=ID&p=N&w=LARGURA` (página do PDF em JPEG) e `/arquivo?doc=ID` (imagem).
+fn responder_previa(app: &tauri::AppHandle, pedido: &tauri::http::Request<Vec<u8>>) -> tauri::http::Response<Vec<u8>> {
+    use tauri::http::{header, Response, StatusCode};
+    let erro = |status: StatusCode, msg: String| {
+        Response::builder()
+            .status(status)
+            .header(header::CONTENT_TYPE, "text/plain; charset=utf-8")
+            .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+            .body(msg.into_bytes())
+            .unwrap_or_default()
+    };
+    let parametros: std::collections::HashMap<&str, &str> = pedido
+        .uri()
+        .query()
+        .unwrap_or("")
+        .split('&')
+        .filter_map(|p| p.split_once('='))
+        .collect();
+    let numero = |nome: &str| parametros.get(nome).and_then(|v| v.parse::<i64>().ok());
+    let Some(estado) = app.try_state::<Estado>() else {
+        return erro(StatusCode::SERVICE_UNAVAILABLE, "O catálogo ainda não abriu.".into());
+    };
+    let Some(id) = numero("doc") else {
+        return erro(StatusCode::BAD_REQUEST, "Documento não informado.".into());
+    };
+    let caminho = match caminho_do_documento(&estado, id) {
+        Ok(c) => c,
+        Err(e) => return erro(StatusCode::NOT_FOUND, e),
+    };
+    let (corpo, tipo) = match pedido.uri().path() {
+        "/pagina" => {
+            let pagina = numero("p").unwrap_or(1).max(1) as usize;
+            let largura = numero("w").unwrap_or(800).clamp(100, previa::LARGURA_MAXIMA as i64) as u32;
+            match previa::desenhar_pagina(&estado.pdf, &caminho, pagina, largura) {
+                Ok(jpeg) => (jpeg, "image/jpeg"),
+                Err(e) => return erro(StatusCode::UNPROCESSABLE_ENTITY, e),
+            }
+        }
+        "/arquivo" => {
+            let Some(mime) = previa::mime_imagem(&caminho) else {
+                return erro(StatusCode::BAD_REQUEST, "Este documento não é uma imagem.".into());
+            };
+            match std::fs::read(&caminho) {
+                Ok(bytes) => (bytes, mime),
+                Err(e) => return erro(StatusCode::NOT_FOUND, format!("Não foi possível ler o arquivo: {e}")),
+            }
+        }
+        _ => return erro(StatusCode::NOT_FOUND, "Endereço desconhecido.".into()),
+    };
+    Response::builder()
+        .header(header::CONTENT_TYPE, tipo)
+        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+        // A tela põe o hash no endereço: a mesma página do mesmo conteúdo pode ser reaproveitada.
+        .header(header::CACHE_CONTROL, "private, max-age=3600")
+        .body(corpo)
+        .unwrap_or_default()
+}
+
 /// Lê de novo o esquema da pasta e refaz as fichas automáticas.
 #[tauri::command]
 fn reler_esquema(estado: State<'_, Estado>, pasta: String) -> Result<(), String> {
@@ -506,6 +584,11 @@ pub fn run() {
         // Atualização automática: procura versões novas publicadas no GitHub (Releases).
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
+        // Pré-visualização: a tela pede as páginas por um endereço interno (kacervo://).
+        .register_asynchronous_uri_scheme_protocol("kacervo", |ctx, pedido, resposta| {
+            let app = ctx.app_handle().clone();
+            std::thread::spawn(move || resposta.respond(responder_previa(&app, &pedido)));
+        })
         .setup(|app| {
             // O catálogo fica na pasta de dados do aplicativo
             // (no Windows: %APPDATA%\br.com.tadami.kacervo\catalogo.db).
@@ -517,8 +600,10 @@ pub fn run() {
             let esquemas: Arc<acervo::Esquemas> = Arc::default();
             // Leitura do conteúdo em segundo plano. O PDFium (pdfium.dll) é instalado junto
             // com o aplicativo, na pasta dos recursos.
+            // O PDFium só pode ser carregado uma vez: a leitura e a pré-visualização o dividem.
+            let pdf = Arc::new(conteudo::LeitorPdf::carregar(app.path().resource_dir().ok().as_deref()));
             let app_leitor = app.handle().clone();
-            let leitor = conteudo::Leitor::iniciar(conn.clone(), app.path().resource_dir().ok(), move |p| {
+            let leitor = conteudo::Leitor::iniciar(conn.clone(), pdf.clone(), move |p| {
                 let _ = app_leitor.emit("conteudo-progresso", p);
             });
             let app_vigia = app.handle().clone();
@@ -536,7 +621,7 @@ pub fn run() {
                     vigia.varrer_completa(&caminho);
                 }
             }
-            app.manage(Estado { conn, arquivo, vigia, esquemas, leitor });
+            app.manage(Estado { conn, arquivo, vigia, esquemas, leitor, pdf });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -558,6 +643,7 @@ pub fn run() {
             abrir_pasta,
             abrir_documento,
             mostrar_na_pasta,
+            info_previa,
             reler_esquema,
             rotulos_esquema,
             ler_cadastro,
