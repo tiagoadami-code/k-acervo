@@ -7,6 +7,7 @@ mod catalogo;
 mod conteudo;
 mod esquema;
 mod ficha;
+mod navegacao;
 mod varredura;
 mod vigia;
 
@@ -405,6 +406,61 @@ fn buscar(
     Ok(ResultadoBusca { resultado, rotulos, acervos })
 }
 
+/// Navegação: cada pasta vigiada (acervo) com os seus dossiês.
+#[tauri::command]
+fn navegar_raizes(estado: State<'_, Estado>) -> Result<Vec<navegacao::Raiz>, String> {
+    let conn = estado.conn.lock().map_err(|e| e.to_string())?;
+    let pastas = catalogo::pastas_vigiadas(&conn).map_err(|e| e.to_string())?;
+    let mut raizes = Vec::new();
+    for p in pastas {
+        let caminho = std::path::Path::new(&p);
+        if !caminho.is_dir() {
+            continue;
+        }
+        let esquema = match estado.esquemas.obter(caminho) {
+            acervo::EstadoEsquema::Carregado(e) => Some(e),
+            _ => None,
+        };
+        raizes.push(navegacao::raiz(&conn, caminho, esquema.as_deref())?);
+    }
+    Ok(raizes)
+}
+
+fn conferir_pasta_vigiada(conn: &Connection, pasta: &str) -> Result<(), String> {
+    let vigiadas = catalogo::pastas_vigiadas(conn).map_err(|e| e.to_string())?;
+    if navegacao::dentro_das_vigiadas(std::path::Path::new(pasta), &vigiadas) {
+        Ok(())
+    } else {
+        Err("Esta pasta não está dentro de uma pasta vigiada.".into())
+    }
+}
+
+/// Navegação: pastas logo abaixo de uma pasta.
+#[tauri::command]
+fn navegar_subpastas(estado: State<'_, Estado>, pasta: String) -> Result<Vec<navegacao::Entrada>, String> {
+    let conn = estado.conn.lock().map_err(|e| e.to_string())?;
+    conferir_pasta_vigiada(&conn, &pasta)?;
+    navegacao::subpastas(&conn, std::path::Path::new(&pasta), |_| "pasta")
+}
+
+/// Navegação: documentos que estão direto na pasta.
+#[tauri::command]
+fn navegar_arquivos(estado: State<'_, Estado>, pasta: String) -> Result<Vec<navegacao::Arquivo>, String> {
+    let conn = estado.conn.lock().map_err(|e| e.to_string())?;
+    conferir_pasta_vigiada(&conn, &pasta)?;
+    navegacao::arquivos(&conn, std::path::Path::new(&pasta)).map_err(|e| e.to_string())
+}
+
+/// Abre uma pasta (vigiada) no Explorador de Arquivos.
+#[tauri::command]
+fn abrir_pasta(estado: State<'_, Estado>, pasta: String) -> Result<(), String> {
+    {
+        let conn = estado.conn.lock().map_err(|e| e.to_string())?;
+        conferir_pasta_vigiada(&conn, &pasta)?;
+    }
+    tauri_plugin_opener::open_path(&pasta, None::<&str>).map_err(|e| e.to_string())
+}
+
 fn caminho_do_documento(estado: &Estado, documento_id: i64) -> Result<PathBuf, String> {
     let conn = estado.conn.lock().map_err(|e| e.to_string())?;
     let caminho: String = conn
@@ -496,6 +552,10 @@ pub fn run() {
             aviso_modelo_esquema,
             trocar_pela_pasta_acima,
             buscar,
+            navegar_raizes,
+            navegar_subpastas,
+            navegar_arquivos,
+            abrir_pasta,
             abrir_documento,
             mostrar_na_pasta,
             reler_esquema,

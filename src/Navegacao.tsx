@@ -1,0 +1,567 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+
+type ValorFicha = { faceta: string; valor: string; origem: string };
+type Entrada = {
+  nome: string;
+  caminho: string;
+  documentos: number;
+  tem_subpastas: boolean;
+  tipo: "dossie" | "especial" | "outra" | "pasta";
+};
+type Raiz = {
+  pasta: string;
+  acervo: string | null;
+  nome_dossie: string | null;
+  documentos: number;
+  documentos_na_raiz: number;
+  dossies: Entrada[];
+};
+type Arquivo = {
+  id: number;
+  caminho: string;
+  tamanho: number;
+  situacao: string | null;
+  motivo: string | null;
+  ficha: ValorFicha[];
+  nome: string;
+  modificado_em: number;
+  leitura: string;
+  paginas: number | null;
+};
+type Rotulos = { acervo: string; facetas: Record<string, string>; tipos: Record<string, string> };
+
+/** Onde ir, vindo da busca: a pasta vigiada e o caminho do documento. */
+export type Destino = { raiz: string; caminho: string; documentoId: number };
+
+const SITUACOES: Record<string, { nome: string; classe: string }> = {
+  no_padrao: { nome: "No padrão", classe: "ok" },
+  fora_do_padrao: { nome: "Fora do padrão", classe: "falha" },
+  fora_do_lugar: { nome: "Fora do lugar", classe: "alerta" },
+  excecao: { nome: "Exceção", classe: "" },
+};
+const LEITURAS: Record<string, string> = {
+  lido: "Texto lido",
+  sem_texto: "Sem texto (imagem: OCR na Fase 2)",
+  protegido: "Com senha",
+  erro: "Erro de leitura",
+  pendente: "Na fila para ler",
+  nao_lido: "Formato não lido",
+};
+const ICONES_LEITURA: Record<string, string> = {
+  lido: "📄",
+  sem_texto: "🖼",
+  protegido: "🔒",
+  erro: "⚠",
+  pendente: "⏳",
+  nao_lido: "",
+};
+
+const CHAVE_LARGURAS = "kacervo.navegacao.larguras";
+const LARGURAS_PADRAO = [260, 300, 0, 360]; // a 3ª (arquivos) ocupa o resto
+const MINIMO = 160;
+
+function semAcento(s: string) {
+  return s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+}
+function casa(nome: string, filtro: string) {
+  return !filtro || semAcento(nome).includes(semAcento(filtro));
+}
+function separador(caminho: string) {
+  return caminho.includes("\\") ? "\\" : "/";
+}
+function pai(caminho: string) {
+  const i = caminho.lastIndexOf(separador(caminho));
+  return i > 0 ? caminho.slice(0, i) : caminho;
+}
+function tamanho(bytes: number) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1).replace(".", ",")} MB`;
+}
+function data(ms: number) {
+  return ms ? new Date(ms).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" }) : "";
+}
+
+type Props = {
+  versao: number;
+  destino: Destino | null;
+  onFicha: (id: number) => void;
+  onErro: (e: string) => void;
+};
+
+export default function Navegacao({ versao, destino, onFicha, onErro }: Props) {
+  const [raizes, setRaizes] = useState<Raiz[]>([]);
+  const [rotulos, setRotulos] = useState<Record<string, Rotulos | null>>({});
+  const [dossie, setDossie] = useState<{ raiz: string; caminho: string } | null>(null);
+  const [filhos, setFilhos] = useState<Record<string, Entrada[]>>({});
+  const [abertos, setAbertos] = useState<Set<string>>(new Set());
+  const [pasta, setPasta] = useState<string | null>(null);
+  const [arquivos, setArquivos] = useState<Arquivo[]>([]);
+  const [arquivoSel, setArquivoSel] = useState<number | null>(null);
+  const [filtroDossie, setFiltroDossie] = useState("");
+  const [filtroPasta, setFiltroPasta] = useState("");
+  const [filtroArquivo, setFiltroArquivo] = useState("");
+  const [foco, setFoco] = useState<string | null>(null); // caminho mostrado no rodapé
+  const [larguras, setLarguras] = useState<number[]>(() => {
+    try {
+      const l = JSON.parse(localStorage.getItem(CHAVE_LARGURAS) ?? "");
+      if (Array.isArray(l) && l.length === 4) return l;
+    } catch {
+      /* usa o padrão */
+    }
+    return LARGURAS_PADRAO;
+  });
+  const areas = [useRef<HTMLDivElement>(null), useRef<HTMLDivElement>(null), useRef<HTMLDivElement>(null)];
+
+  const carregarFilhos = useCallback(
+    async (caminho: string) => {
+      try {
+        const lista = await invoke<Entrada[]>("navegar_subpastas", { pasta: caminho });
+        setFilhos((f) => ({ ...f, [caminho]: lista }));
+        return lista;
+      } catch (e) {
+        onErro(String(e));
+        return [];
+      }
+    },
+    [onErro],
+  );
+
+  const carregarArquivos = useCallback(
+    async (caminho: string) => {
+      try {
+        setArquivos(await invoke<Arquivo[]>("navegar_arquivos", { pasta: caminho }));
+      } catch (e) {
+        onErro(String(e));
+        setArquivos([]);
+      }
+    },
+    [onErro],
+  );
+
+  // Raízes (e os nomes das facetas de cada acervo).
+  useEffect(() => {
+    invoke<Raiz[]>("navegar_raizes")
+      .then(async (r) => {
+        setRaizes(r);
+        const rot: Record<string, Rotulos | null> = {};
+        for (const x of r) rot[x.pasta] = await invoke<Rotulos | null>("rotulos_esquema", { pasta: x.pasta });
+        setRotulos(rot);
+      })
+      .catch((e) => onErro(String(e)));
+  }, [versao, onErro]);
+
+  // Quando o catálogo muda: recarrega o que está aberto.
+  useEffect(() => {
+    if (dossie) carregarFilhos(dossie.caminho);
+    abertos.forEach((c) => carregarFilhos(c));
+    if (pasta) carregarArquivos(pasta);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [versao]);
+
+  function escolherDossie(raiz: string, caminho: string) {
+    setDossie({ raiz, caminho });
+    setAbertos(new Set());
+    setFiltroPasta("");
+    setPasta(caminho);
+    setArquivoSel(null);
+    setFoco(caminho);
+    carregarFilhos(caminho);
+    carregarArquivos(caminho);
+  }
+
+  function escolherPasta(caminho: string) {
+    setPasta(caminho);
+    setArquivoSel(null);
+    setFoco(caminho);
+    carregarArquivos(caminho);
+  }
+
+  function alternar(caminho: string, abrir?: boolean) {
+    setAbertos((a) => {
+      const n = new Set(a);
+      const deve = abrir ?? !n.has(caminho);
+      if (deve) {
+        n.add(caminho);
+        if (!filhos[caminho]) carregarFilhos(caminho);
+      } else n.delete(caminho);
+      return n;
+    });
+  }
+
+  // Vindo da busca: abre o dossiê, as pastas do caminho e seleciona o documento.
+  useEffect(() => {
+    if (!destino) return;
+    (async () => {
+      const sep = separador(destino.caminho);
+      const relativo = destino.caminho.slice(destino.raiz.length + 1);
+      const partes = relativo.split(sep);
+      partes.pop(); // o nome do arquivo
+      const caminhoDossie = partes.length ? destino.raiz + sep + partes[0] : destino.raiz;
+      setDossie({ raiz: destino.raiz, caminho: caminhoDossie });
+      setFiltroDossie("");
+      setFiltroPasta("");
+      setFiltroArquivo("");
+      await carregarFilhos(caminhoDossie);
+      const novos = new Set<string>();
+      let atual = caminhoDossie;
+      for (const p of partes.slice(1, -1)) {
+        atual = atual + sep + p;
+        novos.add(atual);
+        await carregarFilhos(atual);
+      }
+      setAbertos(novos);
+      const destinoPasta = pai(destino.caminho);
+      setPasta(destinoPasta);
+      await carregarArquivos(destinoPasta);
+      setArquivoSel(destino.documentoId);
+      setFoco(destino.caminho);
+      areas[2].current?.focus();
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [destino]);
+
+  // Divisórias ajustáveis.
+  function arrastar(indice: number, e: React.MouseEvent) {
+    e.preventDefault();
+    const inicio = e.clientX;
+    const original = [...larguras];
+    function mover(ev: MouseEvent) {
+      const d = ev.clientX - inicio;
+      const l = [...original];
+      if (indice === 2) l[3] = Math.max(MINIMO, original[3] - d);
+      else l[indice] = Math.max(MINIMO, original[indice] + d);
+      setLarguras(l);
+    }
+    function soltar() {
+      window.removeEventListener("mousemove", mover);
+      window.removeEventListener("mouseup", soltar);
+      setLarguras((l) => {
+        localStorage.setItem(CHAVE_LARGURAS, JSON.stringify(l));
+        return l;
+      });
+    }
+    window.addEventListener("mousemove", mover);
+    window.addEventListener("mouseup", soltar);
+  }
+
+  // Lista de dossiês (com "Todo o acervo" no início de cada pasta vigiada).
+  type ItemDossie = { raiz: Raiz; entrada: Entrada | null; grupo: string | null };
+  const itensDossie: ItemDossie[] = useMemo(() => {
+    const itens: ItemDossie[] = [];
+    for (const r of raizes) {
+      itens.push({ raiz: r, entrada: null, grupo: null });
+      let grupoAnterior = "";
+      for (const e of r.dossies) {
+        if (!casa(e.nome, filtroDossie)) continue;
+        const grupo =
+          e.tipo === "especial" ? "Especiais" : e.tipo === "outra" ? "Outras pastas" : (r.nome_dossie ?? "Pastas");
+        itens.push({ raiz: r, entrada: e, grupo: grupo !== grupoAnterior ? grupo : null });
+        grupoAnterior = grupo;
+      }
+    }
+    return itens;
+  }, [raizes, filtroDossie]);
+
+  // Árvore de pastas, achatada na ordem da tela.
+  type ItemPasta = { entrada: Entrada; nivel: number };
+  const itensPasta: ItemPasta[] = useMemo(() => {
+    if (!dossie) return [];
+    const nomeDossie = dossie.caminho.slice(pai(dossie.caminho).length + 1) || dossie.caminho;
+    const raizItem: Entrada = {
+      nome: dossie.caminho === dossie.raiz ? "Todo o acervo" : nomeDossie,
+      caminho: dossie.caminho,
+      documentos: 0,
+      tem_subpastas: true,
+      tipo: "pasta",
+    };
+    const itens: ItemPasta[] = [{ entrada: raizItem, nivel: 0 }];
+    // Com filtro: mostra as pastas (já carregadas) cujo nome casa, e o caminho até elas.
+    const temCasamento = (c: string): boolean =>
+      (filhos[c] ?? []).some((f) => casa(f.nome, filtroPasta) || temCasamento(f.caminho));
+    function descer(caminho: string, nivel: number) {
+      for (const f of filhos[caminho] ?? []) {
+        const visivel = !filtroPasta || casa(f.nome, filtroPasta) || temCasamento(f.caminho);
+        if (!visivel) continue;
+        itens.push({ entrada: f, nivel });
+        if (abertos.has(f.caminho) || (filtroPasta && temCasamento(f.caminho))) descer(f.caminho, nivel + 1);
+      }
+    }
+    descer(dossie.caminho, 1);
+    return itens;
+  }, [dossie, filhos, abertos, filtroPasta]);
+
+  const arquivosVisiveis = useMemo(
+    () => arquivos.filter((a) => casa(a.nome, filtroArquivo)),
+    [arquivos, filtroArquivo],
+  );
+  const arquivo = arquivos.find((a) => a.id === arquivoSel) ?? null;
+  const rot = dossie ? rotulos[dossie.raiz] : null;
+
+  async function executar(comando: "abrir_documento" | "mostrar_na_pasta", id: number) {
+    try {
+      await invoke(comando, { documentoId: id });
+    } catch (e) {
+      onErro(String(e));
+    }
+  }
+
+  // Teclado: ↑ ↓ escolhem, → e Enter avançam, ← volta.
+  function teclasDossie(e: React.KeyboardEvent) {
+    const i = itensDossie.findIndex(
+      (x) => (x.entrada?.caminho ?? x.raiz.pasta) === dossie?.caminho,
+    );
+    const ir = (j: number) => {
+      const x = itensDossie[Math.max(0, Math.min(itensDossie.length - 1, j))];
+      if (x) escolherDossie(x.raiz.pasta, x.entrada?.caminho ?? x.raiz.pasta);
+    };
+    if (e.key === "ArrowDown") (e.preventDefault(), ir(i + 1));
+    else if (e.key === "ArrowUp") (e.preventDefault(), ir(i - 1));
+    else if (e.key === "ArrowRight" || e.key === "Enter") (e.preventDefault(), areas[1].current?.focus());
+  }
+  function teclasPasta(e: React.KeyboardEvent) {
+    const i = itensPasta.findIndex((x) => x.entrada.caminho === pasta);
+    const atual = itensPasta[i];
+    const ir = (j: number) => {
+      const x = itensPasta[Math.max(0, Math.min(itensPasta.length - 1, j))];
+      if (x) escolherPasta(x.entrada.caminho);
+    };
+    if (e.key === "ArrowDown") (e.preventDefault(), ir(i + 1));
+    else if (e.key === "ArrowUp") (e.preventDefault(), ir(i - 1));
+    else if (e.key === "ArrowRight") {
+      e.preventDefault();
+      if (atual && atual.nivel > 0 && atual.entrada.tem_subpastas && !abertos.has(atual.entrada.caminho))
+        alternar(atual.entrada.caminho, true);
+      else areas[2].current?.focus();
+    } else if (e.key === "ArrowLeft") {
+      e.preventDefault();
+      if (atual && abertos.has(atual.entrada.caminho)) alternar(atual.entrada.caminho, false);
+      else if (atual && atual.nivel > 1) escolherPasta(pai(atual.entrada.caminho));
+      else areas[0].current?.focus();
+    } else if (e.key === "Enter") (e.preventDefault(), areas[2].current?.focus());
+  }
+  function teclasArquivo(e: React.KeyboardEvent) {
+    const i = arquivosVisiveis.findIndex((a) => a.id === arquivoSel);
+    const ir = (j: number) => {
+      const a = arquivosVisiveis[Math.max(0, Math.min(arquivosVisiveis.length - 1, j))];
+      if (a) (setArquivoSel(a.id), setFoco(a.caminho));
+    };
+    if (e.key === "ArrowDown") (e.preventDefault(), ir(i + 1));
+    else if (e.key === "ArrowUp") (e.preventDefault(), ir(i - 1));
+    else if (e.key === "ArrowLeft") (e.preventDefault(), areas[1].current?.focus());
+    else if (e.key === "Enter" && arquivo) {
+      e.preventDefault();
+      executar(e.ctrlKey ? "mostrar_na_pasta" : "abrir_documento", arquivo.id);
+    }
+  }
+
+  // Mantém o item escolhido visível ao andar pelo teclado.
+  useEffect(() => {
+    for (const a of areas) a.current?.querySelector(".escolhido")?.scrollIntoView({ block: "nearest" });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dossie, pasta, arquivoSel]);
+
+  if (raizes.length === 0) {
+    return (
+      <section className="cartao">
+        <p className="vazio">
+          Nenhuma pasta vigiada ainda. Use a aba <strong>Pastas vigiadas</strong> para adicionar uma.
+        </p>
+      </section>
+    );
+  }
+
+  const colunas = `${larguras[0]}px 5px ${larguras[1]}px 5px minmax(${MINIMO}px, 1fr) 5px ${larguras[3]}px`;
+
+  return (
+    <section className="navegacao">
+      <div className="nav-areas" style={{ gridTemplateColumns: colunas }}>
+        {/* 1. Dossiês */}
+        <div className="nav-area">
+          <h3>{raizes.length === 1 && raizes[0].nome_dossie ? `${raizes[0].nome_dossie}s` : "Dossiês"}</h3>
+          <input
+            className="nav-filtro"
+            placeholder="Filtrar…"
+            value={filtroDossie}
+            onChange={(e) => setFiltroDossie(e.target.value)}
+          />
+          <div className="nav-lista" tabIndex={0} ref={areas[0]} onKeyDown={teclasDossie}>
+            {itensDossie.map((x) => {
+              const caminho = x.entrada?.caminho ?? x.raiz.pasta;
+              const escolhido = dossie?.caminho === caminho;
+              return (
+                <div key={caminho}>
+                  {x.entrada === null && (
+                    <div className="nav-grupo raiz" title={x.raiz.pasta}>
+                      {x.raiz.acervo ?? x.raiz.pasta.split(/[\\/]/).pop()}
+                    </div>
+                  )}
+                  {x.grupo && <div className="nav-grupo">{x.grupo}</div>}
+                  <div
+                    className={`nav-item ${escolhido ? "escolhido" : ""} ${x.entrada?.tipo ?? "todo"}`}
+                    onClick={() => escolherDossie(x.raiz.pasta, caminho)}
+                    title={caminho}
+                  >
+                    <span className="nome">{x.entrada ? x.entrada.nome : "Todo o acervo"}</span>
+                    <span className="qtd">{x.entrada ? x.entrada.documentos : x.raiz.documentos}</span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+        <div className="divisoria" onMouseDown={(e) => arrastar(0, e)} />
+
+        {/* 2. Pastas */}
+        <div className="nav-area">
+          <h3>Pastas</h3>
+          <input
+            className="nav-filtro"
+            placeholder="Filtrar pastas abertas…"
+            value={filtroPasta}
+            onChange={(e) => setFiltroPasta(e.target.value)}
+            disabled={!dossie}
+          />
+          <div className="nav-lista" tabIndex={0} ref={areas[1]} onKeyDown={teclasPasta}>
+            {!dossie && <p className="vazio">Escolha um dossiê.</p>}
+            {itensPasta.map(({ entrada: e, nivel }) => (
+              <div
+                key={e.caminho}
+                className={`nav-item pasta ${pasta === e.caminho ? "escolhido" : ""}`}
+                style={{ paddingLeft: `${0.4 + nivel * 0.9}rem` }}
+                onClick={() => escolherPasta(e.caminho)}
+                onDoubleClick={() => nivel > 0 && alternar(e.caminho)}
+                title={e.caminho}
+              >
+                <span
+                  className="seta"
+                  onClick={(ev) => {
+                    ev.stopPropagation();
+                    if (nivel > 0 && e.tem_subpastas) alternar(e.caminho);
+                  }}
+                >
+                  {nivel === 0 ? "▾" : e.tem_subpastas ? (abertos.has(e.caminho) ? "▾" : "▸") : ""}
+                </span>
+                <span className="nome">📁 {e.nome}</span>
+                {nivel > 0 && <span className="qtd">{e.documentos || ""}</span>}
+              </div>
+            ))}
+          </div>
+        </div>
+        <div className="divisoria" onMouseDown={(e) => arrastar(1, e)} />
+
+        {/* 3. Arquivos */}
+        <div className="nav-area">
+          <h3>
+            Arquivos{" "}
+            {pasta && <span className="contagem">{arquivosVisiveis.length}</span>}
+          </h3>
+          <input
+            className="nav-filtro"
+            placeholder="Filtrar arquivos…"
+            value={filtroArquivo}
+            onChange={(e) => setFiltroArquivo(e.target.value)}
+            disabled={!pasta}
+          />
+          <div className="nav-lista" tabIndex={0} ref={areas[2]} onKeyDown={teclasArquivo}>
+            {pasta && arquivosVisiveis.length === 0 && (
+              <p className="vazio">
+                {arquivos.length ? "Nenhum arquivo com esse nome." : "Nenhum documento direto nesta pasta."}
+              </p>
+            )}
+            {arquivosVisiveis.map((a) => {
+              const sit = a.situacao ? SITUACOES[a.situacao] : null;
+              return (
+                <div
+                  key={a.id}
+                  className={`nav-item arquivo ${arquivoSel === a.id ? "escolhido" : ""}`}
+                  onClick={() => (setArquivoSel(a.id), setFoco(a.caminho))}
+                  onDoubleClick={() => executar("abrir_documento", a.id)}
+                  title={a.caminho}
+                >
+                  <span className="icone" title={LEITURAS[a.leitura]}>
+                    {ICONES_LEITURA[a.leitura] ?? ""}
+                  </span>
+                  <span className="nome">{a.nome}</span>
+                  {sit && <span className={`selo ${sit.classe}`}>{sit.nome}</span>}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+        <div className="divisoria" onMouseDown={(e) => arrastar(2, e)} />
+
+        {/* 4. Detalhes (a pré-visualização chega na próxima parte) */}
+        <div className="nav-area detalhes">
+          <h3>Detalhes</h3>
+          {!arquivo ? (
+            <p className="vazio">Escolha um arquivo.</p>
+          ) : (
+            <div className="nav-detalhes">
+              <strong className="nome-detalhe">{arquivo.nome}</strong>
+              <div className="botoes-detalhe">
+                <button onClick={() => executar("abrir_documento", arquivo.id)}>Abrir</button>
+                <button className="secundario" onClick={() => executar("mostrar_na_pasta", arquivo.id)}>
+                  Mostrar na pasta
+                </button>
+                {arquivo.situacao && (
+                  <button className="secundario" onClick={() => onFicha(arquivo.id)}>
+                    Ficha…
+                  </button>
+                )}
+              </div>
+              {arquivo.situacao && SITUACOES[arquivo.situacao] && (
+                <p>
+                  <span className={`selo ${SITUACOES[arquivo.situacao].classe}`}>
+                    {SITUACOES[arquivo.situacao].nome}
+                  </span>
+                  {arquivo.motivo && <span className="motivo"> {arquivo.motivo}</span>}
+                </p>
+              )}
+              <table className="tabela-detalhe">
+                <tbody>
+                  {arquivo.ficha.map((v) => (
+                    <tr key={v.faceta + v.valor}>
+                      <th>{rot?.facetas[v.faceta] ?? v.faceta}</th>
+                      <td>
+                        <span className={`valor ${v.origem === "manual" ? "manual" : ""}`}>{v.valor}</span>
+                        {v.faceta === "tipo_documento" && rot?.tipos[v.valor] && (
+                          <small> {rot.tipos[v.valor]}</small>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                  <tr>
+                    <th>Conteúdo</th>
+                    <td>
+                      {LEITURAS[arquivo.leitura] ?? arquivo.leitura}
+                      {arquivo.paginas ? ` · ${arquivo.paginas} página${arquivo.paginas > 1 ? "s" : ""}` : ""}
+                    </td>
+                  </tr>
+                  <tr>
+                    <th>Tamanho</th>
+                    <td>{tamanho(arquivo.tamanho)}</td>
+                  </tr>
+                  <tr>
+                    <th>Modificado</th>
+                    <td>{data(arquivo.modificado_em)}</td>
+                  </tr>
+                </tbody>
+              </table>
+              <p className="dica">A pré-visualização do documento chega na próxima versão.</p>
+            </div>
+          )}
+        </div>
+      </div>
+      <div className="nav-rodape" title={foco ?? ""}>
+        {foco ?? "Escolha um dossiê, uma pasta e um arquivo. Teclado: ↑ ↓ escolhem, → avança, ← volta, Enter abre."}
+        {foco && pasta && (
+          <button className="discreto pequeno" onClick={() => invoke("abrir_pasta", { pasta }).catch((e) => onErro(String(e)))}>
+            Abrir pasta no Explorador
+          </button>
+        )}
+      </div>
+    </section>
+  );
+}

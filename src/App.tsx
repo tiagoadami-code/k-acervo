@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { ask, message, open } from "@tauri-apps/plugin-dialog";
@@ -6,6 +6,7 @@ import TelaCadastro from "./Cadastro";
 import TelaFicha from "./Ficha";
 import TelaBusca, { type BuscaRef } from "./Busca";
 import Atualizacao from "./Atualizacao";
+import Navegacao, { type Destino } from "./Navegacao";
 import "./App.css";
 
 type InfoConteudo = {
@@ -128,6 +129,10 @@ function App() {
   const [cadastroDe, setCadastroDe] = useState<string | null>(null);
   const [fichaDe, setFichaDe] = useState<number | null>(null);
   const [buscaAberta, setBuscaAberta] = useState(false);
+  const [tela, setTela] = useState<"navegar" | "pastas">("navegar");
+  const [destino, setDestino] = useState<Destino | null>(null);
+  const [erroNavegacao, setErroNavegacao] = useState<string | null>(null);
+  const mostrarErroNavegacao = useCallback((e: string) => setErroNavegacao(e), []);
   // Muda quando o catálogo muda, para a busca refazer a consulta.
   const [versaoCatalogo, setVersaoCatalogo] = useState(0);
   const busca = useRef<BuscaRef>(null);
@@ -337,6 +342,14 @@ function App() {
     <div className="app">
       <header className="topo">
         <h1>K-Acervo</h1>
+        <nav className="abas">
+          <button className={tela === "navegar" ? "ativa" : ""} onClick={() => setTela("navegar")}>
+            Navegar
+          </button>
+          <button className={tela === "pastas" ? "ativa" : ""} onClick={() => setTela("pastas")}>
+            Pastas vigiadas
+          </button>
+        </nav>
         <button
           className="abrir-busca"
           onClick={() => {
@@ -356,9 +369,32 @@ function App() {
             versao={versaoCatalogo}
             onFicha={setFichaDe}
             onFechar={() => setBuscaAberta(false)}
+            onIrPara={(d) => {
+              setDestino(d);
+              setTela("navegar");
+              setBuscaAberta(false);
+            }}
           />
         )}
 
+        {tela === "navegar" && (
+          <>
+            {erroNavegacao && (
+              <p className="erro" onClick={() => setErroNavegacao(null)} title="Clique para fechar">
+                {erroNavegacao} ✕
+              </p>
+            )}
+            <Navegacao
+              versao={versaoCatalogo}
+              destino={destino}
+              onFicha={setFichaDe}
+              onErro={mostrarErroNavegacao}
+            />
+          </>
+        )}
+
+        {tela === "pastas" && (
+        <>
         <section className="cartao">
           <div className="titulo-linha">
             <h2>Pastas vigiadas</h2>
@@ -652,6 +688,8 @@ function App() {
               </table>
             )}
           </section>
+        )}
+        </>
         )}
       </main>
 

@@ -81,9 +81,14 @@ function separar(caminho: string, pasta: string) {
 }
 
 export type BuscaRef = { focar: () => void };
-type Props = { onFicha: (id: number) => void; onFechar: () => void; versao: number };
+type Props = {
+  onFicha: (id: number) => void;
+  onFechar: () => void;
+  onIrPara: (d: { raiz: string; caminho: string; documentoId: number }) => void;
+  versao: number;
+};
 
-const TelaBusca = forwardRef<BuscaRef, Props>(function TelaBusca({ onFicha, onFechar, versao }, ref) {
+const TelaBusca = forwardRef<BuscaRef, Props>(function TelaBusca({ onFicha, onFechar, onIrPara, versao }, ref) {
   const [filtros, setFiltros] = useState<Filtros>({
     texto: "",
     pasta: null,
@@ -418,6 +423,13 @@ const TelaBusca = forwardRef<BuscaRef, Props>(function TelaBusca({ onFicha, onFe
                             onClick={() => executar("mostrar_na_pasta", d.id)}
                           >
                             Mostrar na pasta
+                          </button>
+                          <button
+                            className="secundario pequeno"
+                            title="Mostrar o documento na navegação (dossiê, pasta e arquivo)"
+                            onClick={() => onIrPara({ raiz: d.pasta, caminho: d.caminho, documentoId: d.id })}
+                          >
+                            Ir para
                           </button>
                           {d.situacao && (
                             <button className="secundario pequeno" onClick={() => onFicha(d.id)}>

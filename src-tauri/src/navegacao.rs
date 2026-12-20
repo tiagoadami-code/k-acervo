@@ -1,0 +1,253 @@
+//! Navegação em 4 áreas: dossiês, pastas em árvore, arquivos e detalhes.
+//!
+//! As pastas vêm do disco (assim aparecem também as pastas vazias do modelo de pastas); as
+//! contagens e os arquivos vêm do catálogo. Só lê: nada é criado, movido ou renomeado.
+
+use crate::catalogo::{self, DocumentoListado};
+use crate::conteudo;
+use crate::esquema::{EsquemaCompilado, normalizar};
+use crate::varredura::{deve_ignorar, prefixo_da_pasta};
+use rusqlite::{Connection, params};
+use serde::Serialize;
+use std::collections::HashMap;
+use std::path::Path;
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Entrada {
+    pub nome: String,
+    pub caminho: String,
+    /// Documentos presentes nesta pasta e em todas as de dentro.
+    pub documentos: i64,
+    pub tem_subpastas: bool,
+    /// Pastas logo abaixo da raiz: "dossie", "especial" (ex.: ##00_MODELOS) ou "outra"
+    /// (fora do padrão dos dossiês); acervo sem dossiês: "pasta". Demais níveis: "pasta".
+    pub tipo: &'static str,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Raiz {
+    pub pasta: String,
+    pub acervo: Option<String>,
+    /// Nome do dossiê no esquema (ex.: "Cliente"); `None` = acervo sem dossiês.
+    pub nome_dossie: Option<String>,
+    pub documentos: i64,
+    /// Documentos soltos na própria raiz (fora de qualquer pasta).
+    pub documentos_na_raiz: i64,
+    pub dossies: Vec<Entrada>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Arquivo {
+    #[serde(flatten)]
+    pub documento: DocumentoListado,
+    pub nome: String,
+    /// Data de modificação do arquivo, em milissegundos desde 1970.
+    pub modificado_em: i64,
+    /// Situação da leitura do conteúdo (ver `conteudo::expressao_leitura`).
+    pub leitura: String,
+    pub paginas: Option<i64>,
+}
+
+/// Documentos presentes dentro da pasta, contados por pasta filha (pelo nome);
+/// a chave "" guarda os que estão direto na pasta.
+fn contar_por_filha(conn: &Connection, pasta: &Path) -> rusqlite::Result<HashMap<String, i64>> {
+    let prefixo = prefixo_da_pasta(&pasta.to_string_lossy());
+    let mut st = conn.prepare_cached(
+        "SELECT caminho FROM documento
+          WHERE ausente_desde IS NULL AND substr(caminho, 1, ?1) = ?2",
+    )?;
+    let mut contagem: HashMap<String, i64> = HashMap::new();
+    let linhas = st.query_map(params![prefixo.chars().count() as i64, prefixo], |l| {
+        l.get::<_, String>(0)
+    })?;
+    for caminho in linhas {
+        let caminho = caminho?;
+        let resto = &caminho[prefixo.len()..];
+        let filha = match resto.find(['\\', '/']) {
+            Some(i) => &resto[..i],
+            None => "",
+        };
+        *contagem.entry(filha.to_string()).or_default() += 1;
+    }
+    Ok(contagem)
+}
+
+fn tem_subpastas(pasta: &Path) -> bool {
+    std::fs::read_dir(pasta)
+        .map(|it| it.flatten().any(|e| e.file_type().is_ok_and(|t| t.is_dir()) && visivel(&e.file_name().to_string_lossy())))
+        .unwrap_or(false)
+}
+
+fn visivel(nome: &str) -> bool {
+    !deve_ignorar(nome) && !nome.starts_with('.') && !nome.starts_with('$')
+}
+
+/// Pastas logo abaixo de `pasta`, em ordem alfabética (sem acentos e sem maiúsculas).
+pub fn subpastas(
+    conn: &Connection,
+    pasta: &Path,
+    tipo: impl Fn(&str) -> &'static str,
+) -> Result<Vec<Entrada>, String> {
+    let contagem = contar_por_filha(conn, pasta).map_err(|e| e.to_string())?;
+    let leitura = std::fs::read_dir(pasta)
+        .map_err(|e| format!("Não foi possível abrir a pasta {}: {e}", pasta.display()))?;
+    let mut lista: Vec<Entrada> = leitura
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .filter_map(|e| {
+            let nome = e.file_name().to_string_lossy().into_owned();
+            visivel(&nome).then(|| {
+                let caminho = e.path();
+                Entrada {
+                    documentos: contagem.get(&nome).copied().unwrap_or(0),
+                    tem_subpastas: tem_subpastas(&caminho),
+                    tipo: tipo(&nome),
+                    caminho: caminho.to_string_lossy().into_owned(),
+                    nome,
+                }
+            })
+        })
+        .collect();
+    lista.sort_by_cached_key(|e| normalizar(&e.nome));
+    Ok(lista)
+}
+
+/// A raiz de um acervo com os seus dossiês (ou, sem dossiês, as pastas de primeiro nível).
+pub fn raiz(
+    conn: &Connection,
+    pasta: &Path,
+    esquema: Option<&EsquemaCompilado>,
+) -> Result<Raiz, String> {
+    let contagem = contar_por_filha(conn, pasta).map_err(|e| e.to_string())?;
+    let tipo = |nome: &str| esquema.map(|e| e.tipo_pasta_dossie(nome)).unwrap_or("pasta");
+    let mut dossies = subpastas(conn, pasta, tipo)?;
+    // Dossiês primeiro, depois os especiais (##...) e as outras pastas.
+    let ordem = |t: &str| match t {
+        "dossie" | "pasta" => 0,
+        "especial" => 1,
+        _ => 2,
+    };
+    dossies.sort_by_key(|e| ordem(e.tipo));
+    Ok(Raiz {
+        pasta: pasta.to_string_lossy().into_owned(),
+        acervo: esquema.map(|e| e.nome().to_string()),
+        nome_dossie: esquema.and_then(|e| e.nome_dossie()).map(str::to_string),
+        documentos: contagem.values().sum(),
+        documentos_na_raiz: contagem.get("").copied().unwrap_or(0),
+        dossies,
+    })
+}
+
+/// Documentos presentes que estão direto na pasta (não nas de dentro), por nome.
+pub fn arquivos(conn: &Connection, pasta: &Path) -> rusqlite::Result<Vec<Arquivo>> {
+    let prefixo = prefixo_da_pasta(&pasta.to_string_lossy());
+    let sql = format!(
+        "SELECT d.id, d.caminho, d.modificado_em, {}, c.paginas
+           FROM documento d LEFT JOIN conteudo c ON c.hash = d.hash
+          WHERE d.ausente_desde IS NULL AND substr(d.caminho, 1, ?1) = ?2",
+        conteudo::expressao_leitura()
+    );
+    let mut st = conn.prepare(&sql)?;
+    let linhas = st.query_map(params![prefixo.chars().count() as i64, prefixo], |l| {
+        Ok((
+            l.get::<_, i64>(0)?,
+            l.get::<_, String>(1)?,
+            l.get::<_, i64>(2)?,
+            l.get::<_, String>(3)?,
+            l.get::<_, Option<i64>>(4)?,
+        ))
+    })?;
+    let mut diretos = Vec::new();
+    for l in linhas {
+        let (id, caminho, modificado, leitura, paginas) = l?;
+        let resto = &caminho[prefixo.len()..];
+        if !resto.contains(['\\', '/']) {
+            diretos.push((id, resto.to_string(), modificado, leitura, paginas));
+        }
+    }
+    diretos.sort_by_cached_key(|d| normalizar(&d.1));
+    let ids: Vec<i64> = diretos.iter().map(|d| d.0).collect();
+    let documentos = catalogo::documentos_por_id(conn, &ids)?;
+    Ok(documentos
+        .into_iter()
+        .zip(diretos)
+        .map(|(documento, (_, nome, modificado, leitura, paginas))| Arquivo {
+            documento,
+            nome,
+            modificado_em: modificado / 1_000_000,
+            leitura,
+            paginas,
+        })
+        .collect())
+}
+
+/// A pasta está dentro de uma das pastas vigiadas? (A tela só navega por elas.)
+pub fn dentro_das_vigiadas(pasta: &Path, vigiadas: &[String]) -> bool {
+    let p = pasta.to_string_lossy();
+    vigiadas.iter().any(|v| *p == **v || p.starts_with(&prefixo_da_pasta(v)))
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+    use crate::acervo::{self, Esquemas, criar_esquema};
+    use crate::esquema::MODELOS;
+    use crate::varredura;
+    use std::fs;
+
+    #[test]
+    fn dossies_pastas_e_arquivos() {
+        let dir = tempfile::tempdir().unwrap();
+        let raiz_pj = std::path::absolute(dir.path()).unwrap().join("PESSOA JURIDICA");
+        let cli = raiz_pj.join("0123 - EMPRESA EXEMPLO");
+        let mes = cli.join("20_FISCAL").join("2026").join("2026-11");
+        fs::create_dir_all(&mes).unwrap();
+        fs::create_dir_all(cli.join("00_PERMANENTE").join("01_CADASTRO")).unwrap(); // vazia
+        fs::create_dir_all(raiz_pj.join("##00_MODELOS")).unwrap();
+        fs::create_dir_all(raiz_pj.join("Avulsos")).unwrap();
+        fs::create_dir_all(raiz_pj.join("0002 - ÁGUA BOA")).unwrap();
+        fs::write(mes.join("2026-11_0123_DAS_GUIA.pdf"), "das").unwrap();
+        fs::write(mes.join("b.pdf"), "b").unwrap();
+        fs::write(mes.join("!fcinfo.ini"), "fc").unwrap();
+        fs::write(cli.join("20_FISCAL").join("solto.pdf"), "s").unwrap();
+        fs::write(raiz_pj.join("na raiz.pdf"), "r").unwrap();
+        criar_esquema(&raiz_pj, MODELOS[0].2).unwrap();
+        let mut conn = catalogo::abrir_em_memoria().unwrap();
+        varredura::varrer(&mut conn, &raiz_pj, |_| {}).unwrap();
+        let estado = Esquemas::default().recarregar(&raiz_pj);
+        acervo::atualizar_fichas(&mut conn, &raiz_pj, &estado, None).unwrap();
+        let acervo::EstadoEsquema::Carregado(esq) = estado else { panic!() };
+
+        let r = raiz(&conn, &raiz_pj, Some(&esq)).unwrap();
+        assert_eq!(r.nome_dossie.as_deref(), Some("Cliente"));
+        assert_eq!((r.documentos, r.documentos_na_raiz), (4, 1));
+        let nomes: Vec<(&str, &str, i64)> =
+            r.dossies.iter().map(|e| (e.nome.as_str(), e.tipo, e.documentos)).collect();
+        assert_eq!(
+            nomes,
+            vec![
+                ("0002 - ÁGUA BOA", "dossie", 0),
+                ("0123 - EMPRESA EXEMPLO", "dossie", 3),
+                ("##00_MODELOS", "especial", 0),
+                ("Avulsos", "outra", 0),
+            ]
+        );
+
+        let p = subpastas(&conn, &cli, |_| "pasta").unwrap();
+        let nomes: Vec<(&str, i64, bool)> =
+            p.iter().map(|e| (e.nome.as_str(), e.documentos, e.tem_subpastas)).collect();
+        assert_eq!(nomes, vec![("00_PERMANENTE", 0, true), ("20_FISCAL", 3, true)]);
+
+        let a = arquivos(&conn, &mes).unwrap();
+        let nomes: Vec<&str> = a.iter().map(|x| x.nome.as_str()).collect();
+        assert_eq!(nomes, vec!["2026-11_0123_DAS_GUIA.pdf", "b.pdf"], "direto na pasta, sem o !fcinfo.ini");
+        assert_eq!(a[0].leitura, "pendente");
+        assert!(a[0].documento.ficha.iter().any(|v| v.faceta == "tipo_documento" && v.valor == "DAS"));
+        assert_eq!(arquivos(&conn, &cli.join("20_FISCAL")).unwrap().len(), 1);
+
+        let vigiadas = vec![raiz_pj.to_string_lossy().into_owned()];
+        assert!(dentro_das_vigiadas(&mes, &vigiadas));
+        assert!(dentro_das_vigiadas(&raiz_pj, &vigiadas));
+        assert!(!dentro_das_vigiadas(dir.path(), &vigiadas));
+    }
+}

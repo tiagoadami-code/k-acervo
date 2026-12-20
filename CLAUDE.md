@@ -242,6 +242,7 @@ Cada fase só começa quando a anterior está em uso real. **Comece pela Fase 1 
 | Ordem dos resultados | Primeiro os achados pelo nome ou pela ficha; depois os achados só no texto, com trecho e página. No texto, todas as palavras precisam estar na mesma página; a consulta ao texto começa com 3 letras | Resultados mais precisos e busca rápida enquanto se digita |
 | CNPJ e CPF na busca | Digitado formatado ("60.206.015/0001-40") ou só com dígitos, o número é procurado dos dois jeitos | Nos PDFs ele aparece formatado; nos XML, só com dígitos |
 | Atualização automática | Plugin `updater` do Tauri. A cada versão nova no ramo principal, o GitHub Actions cria uma Release com o instalador assinado e o `latest.json`; o app procura ao abrir e a cada 6 horas e só atualiza quando a pessoa clica em "Atualizar agora". A chave de assinatura fica no segredo `TAURI_SIGNING_PRIVATE_KEY` do repositório (público desde 20/12/2026) | O dono não precisa baixar e instalar cada versão à mão |
+| Navegação em 4 áreas (Passo 7, parte 1) | Aba "Navegar" como tela principal: dossiês (agrupados em dossiês, especiais `##` e outras pastas), pastas em árvore lidas do disco (aparecem também as vazias do modelo), arquivos direto na pasta e detalhes (ficha, situação, conteúdo). Larguras das divisórias guardadas no próprio computador. "Ir para" na busca abre o documento na navegação. A pré-visualização fica para a parte 2 | Uso diário parecido com o Manage do FileCenter |
 
 ## 9. Em aberto (não decidir sozinho; perguntar ao dono)
 

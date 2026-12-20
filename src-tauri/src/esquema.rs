@@ -274,6 +274,24 @@ impl EsquemaCompilado {
         &self.esquema.acervo.nome
     }
 
+    /// Nome que o esquema dá ao dossiê (ex.: "Cliente"), se o acervo tem dossiês.
+    pub fn nome_dossie(&self) -> Option<&str> {
+        self.esquema.dossie.as_ref().map(|d| d.nome.as_str())
+    }
+
+    /// Como uma pasta logo abaixo da raiz se encaixa: dossiê, dossiê especial ("##...")
+    /// ou outra pasta (fora do padrão de nome dos dossiês).
+    pub fn tipo_pasta_dossie(&self, nome: &str) -> &'static str {
+        let Some(cfg) = &self.esquema.dossie else { return "pasta" };
+        if cfg.especiais.as_deref().is_some_and(|p| nome.starts_with(p)) {
+            "especial"
+        } else if self.dossie_re.as_ref().is_some_and(|re| re.is_match(nome)) {
+            "dossie"
+        } else {
+            "outra"
+        }
+    }
+
     /// Aviso se a pasta raiz parece ser um dossiê (o esquema deveria estar na pasta acima).
     pub fn aviso_raiz(&self, raiz: &Path) -> Option<String> {
         let cfg = self.esquema.dossie.as_ref()?;
