@@ -10,6 +10,7 @@ type FacetaCadastro = {
   valores: string[];
   multipla: boolean;
   novos_valores: boolean;
+  manter_ordem: boolean;
   descricao: string;
 };
 type DestinoCadastro = { pasta: string; condicao: string };
@@ -68,6 +69,11 @@ function codigoDeTipo(texto: string): string {
 const contar = (n: number) => (n === 1 ? "1 documento" : `${n} documentos`);
 
 type Props = { pasta: string; onFechar: () => void; onSalvo: () => void };
+
+/** Ordem alfabética sem diferenciar acentos e maiúsculas, com números em ordem numérica. */
+function compararAlfabetica(a: string, b: string): number {
+  return a.localeCompare(b, "pt-BR", { sensitivity: "base", numeric: true });
+}
 
 export default function TelaCadastro({ pasta, onFechar, onSalvo }: Props) {
   const [original, setOriginal] = useState<Cadastro | null>(null);
@@ -159,6 +165,15 @@ export default function TelaCadastro({ pasta, onFechar, onSalvo }: Props) {
     mudarFaceta(faceta.codigo, { valores: faceta.valores.filter((_, i) => i !== indice) });
   }
 
+  /** Valores com a posição no arquivo, na ordem em que a ficha os mostra. */
+  function ordemDosValores(f: FacetaCadastro): [string, number][] {
+    const pares = f.valores.map((v, i) => [v, i] as [string, number]);
+    // Valor recém-incluído (vazio) fica no fim, para ser digitado.
+    return f.manter_ordem
+      ? pares
+      : pares.sort(([a], [b]) => (a === "" ? 1 : b === "" ? -1 : compararAlfabetica(a, b)));
+  }
+
   function moverValor(indice: number, passo: number) {
     if (!faceta) return;
     const destino = indice + passo;
@@ -190,6 +205,7 @@ export default function TelaCadastro({ pasta, onFechar, onSalvo }: Props) {
         valores: [],
         multipla: false,
         novos_valores: false,
+        manter_ordem: false,
         descricao: "",
       },
     ]);
@@ -355,7 +371,7 @@ export default function TelaCadastro({ pasta, onFechar, onSalvo }: Props) {
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase();
-  const tiposVisiveis = tipos.filter(
+  const tiposVisiveis = [...tipos].sort((a, b) => compararAlfabetica(a.codigo, b.codigo)).filter(
     (t) =>
       !filtro ||
       `${t.codigo} ${t.nome} ${t.destinos.map((d) => d.pasta).join(" ")}`
@@ -490,6 +506,16 @@ export default function TelaCadastro({ pasta, onFechar, onSalvo }: Props) {
                           />
                           Aceita valores fora da lista
                         </label>
+                        <label className="marcar" title="Sem esta marca, as listas de escolha aparecem em ordem alfabética">
+                          <input
+                            type="checkbox"
+                            checked={faceta.manter_ordem}
+                            onChange={(e) =>
+                              mudarFaceta(faceta.codigo, { manter_ordem: e.target.checked })
+                            }
+                          />
+                          Manter a ordem da lista (em vez da alfabética)
+                        </label>
                       </div>
                       <h3>Valores ({faceta.valores.length})</h3>
                       {faceta.tipo === "hierarquica" && (
@@ -501,7 +527,7 @@ export default function TelaCadastro({ pasta, onFechar, onSalvo }: Props) {
                         <p className="vazio">Nenhum valor na lista ainda.</p>
                       )}
                       <ol className="valores">
-                        {faceta.valores.map((v, i) => (
+                        {ordemDosValores(faceta).map(([v, i]) => (
                           <li key={i}>
                             <input
                               value={v}
@@ -514,8 +540,12 @@ export default function TelaCadastro({ pasta, onFechar, onSalvo }: Props) {
                             <span className="uso">
                               {uso(faceta.codigo, v) ? contar(uso(faceta.codigo, v)) : ""}
                             </span>
-                            <button className="discreto" title="Subir" onClick={() => moverValor(i, -1)}>↑</button>
-                            <button className="discreto" title="Descer" onClick={() => moverValor(i, 1)}>↓</button>
+                            {faceta.manter_ordem && (
+                              <>
+                                <button className="discreto" title="Subir" onClick={() => moverValor(i, -1)}>↑</button>
+                                <button className="discreto" title="Descer" onClick={() => moverValor(i, 1)}>↓</button>
+                              </>
+                            )}
                             <button className="discreto" onClick={() => excluirValor(i)}>Excluir</button>
                           </li>
                         ))}

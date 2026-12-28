@@ -210,7 +210,10 @@ fn listar_documentos(
 
 #[tauri::command]
 fn modelos_esquema() -> Vec<ModeloEsquema> {
-    esquema::MODELOS.iter().map(|(codigo, nome, _)| ModeloEsquema { codigo, nome }).collect()
+    let mut m: Vec<ModeloEsquema> =
+        esquema::MODELOS.iter().map(|(codigo, nome, _)| ModeloEsquema { codigo, nome }).collect();
+    esquema::ordenar_para_lista(&mut m, |x| x.nome);
+    m
 }
 
 /// Aviso a mostrar antes de aplicar o modelo na pasta (ex.: a pasta parece ser um dossiê).

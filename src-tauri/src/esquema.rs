@@ -110,8 +110,37 @@ pub struct Faceta {
     pub multipla: bool,
     #[serde(default)]
     pub novos_valores: bool,
+    /// As listas de escolha aparecem em ordem alfabética; `true` mantém a ordem do arquivo.
+    #[serde(default)]
+    pub manter_ordem: bool,
     #[serde(default)]
     pub descricao: String,
+}
+
+/// Ordena para mostrar numa lista de escolha: sem diferenciar acentos e maiúsculas, e com
+/// os números em ordem numérica ("2" antes de "10").
+pub fn ordenar_para_lista<T>(itens: &mut [T], chave: impl Fn(&T) -> &str) {
+    itens.sort_by_cached_key(|i| chave_alfabetica(chave(i)));
+}
+
+fn chave_alfabetica(s: &str) -> (Vec<(String, u64)>, String) {
+    let n = normalizar(s);
+    let mut partes = Vec::new();
+    let mut texto = String::new();
+    let mut numero = String::new();
+    for c in n.chars() {
+        if c.is_ascii_digit() {
+            numero.push(c);
+        } else {
+            if !numero.is_empty() {
+                partes.push((std::mem::take(&mut texto), numero.parse().unwrap_or(u64::MAX)));
+                numero.clear();
+            }
+            texto.push(c);
+        }
+    }
+    partes.push((texto, numero.parse().unwrap_or(0)));
+    (partes, s.to_string())
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -765,6 +794,13 @@ fn aviso_quando_a_raiz_e_um_dossie() {
     assert!(e.aviso_raiz(Path::new("/teste/PESSOA JURIDICA")).is_none());
     let b = EsquemaCompilado::de_texto(MODELOS[1].2).unwrap();
     assert!(b.aviso_raiz(Path::new("/teste/0002 - XANZILIO")).is_none(), "sem dossiê");
+}
+
+#[test]
+fn ordem_alfabetica_das_listas() {
+    let mut v = vec!["Ébano", "item 10", "abacate", "Item 2", "Zebra", "CNPJ", "ata"];
+    ordenar_para_lista(&mut v, |x| x);
+    assert_eq!(v, ["abacate", "ata", "CNPJ", "Ébano", "Item 2", "item 10", "Zebra"]);
 }
 
 fn compilar_padrao_dossie(d: &ConfigDossie) -> Result<Regex, String> {

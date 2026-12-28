@@ -33,6 +33,8 @@ pub struct FacetaCadastro {
     #[serde(default)]
     pub novos_valores: bool,
     #[serde(default)]
+    pub manter_ordem: bool,
+    #[serde(default)]
     pub descricao: String,
 }
 
@@ -134,6 +136,7 @@ pub fn ler(texto: &str) -> Result<Lido, String> {
             valores: f.valores.clone(),
             multipla: f.multipla,
             novos_valores: f.novos_valores,
+            manter_ordem: f.manter_ordem,
             descricao: f.descricao.clone(),
         })
         .collect();
@@ -262,6 +265,17 @@ pub fn aplicar(texto: &str, novo: &CadastroEditado) -> Result<(String, Vec<Strin
                             "aceita valores fora da lista"
                         } else {
                             "só aceita valores da lista"
+                        }
+                    ));
+                }
+                if antes.manter_ordem != f.manter_ordem {
+                    definir(t, "manter_ordem", f.manter_ordem.then(|| true.into()));
+                    mudancas.push(format!(
+                        "Faceta {rotulo}: {}",
+                        if f.manter_ordem {
+                            "valores na ordem da lista"
+                        } else {
+                            "valores em ordem alfabética"
                         }
                     ));
                 }
@@ -592,6 +606,9 @@ fn tabela_faceta(f: &FacetaCadastro) -> Table {
     if f.novos_valores {
         t.insert("novos_valores", true.into());
     }
+    if f.manter_ordem {
+        t.insert("manter_ordem", true.into());
+    }
     if !f.descricao.is_empty() {
         t.insert("descricao", f.descricao.as_str().into());
     }
@@ -749,6 +766,24 @@ mod testes {
         e.abreviacoes.push(AbreviacaoCadastro { sigla: "CND".into(), significado: "Certidão Negativa".into() });
         let (novo, _) = aplicar(&sem, &e).unwrap();
         assert!(novo.trim_end().ends_with("[abreviacoes]\nCND = \"Certidão Negativa\""), "{novo}");
+    }
+
+    #[test]
+    fn marca_manter_ordem() {
+        let texto = &lf(MODELOS[1].2);
+        let mut e = editado(texto);
+        let f = e.facetas.iter_mut().find(|f| f.codigo == "situacao").unwrap();
+        assert!(!f.manter_ordem);
+        f.manter_ordem = true;
+        let (novo, mudancas) = aplicar(texto, &e).unwrap();
+        assert_eq!(mudancas, ["Faceta Situação: valores na ordem da lista"]);
+        let c = EsquemaCompilado::de_texto(&novo).unwrap();
+        assert!(c.esquema.facetas.iter().find(|f| f.codigo == "situacao").unwrap().manter_ordem);
+        // Desmarcar tira a chave do arquivo.
+        let mut e = editado(&novo);
+        e.facetas.iter_mut().find(|f| f.codigo == "situacao").unwrap().manter_ordem = false;
+        let (de_volta, _) = aplicar(&novo, &e).unwrap();
+        assert_eq!(&de_volta, texto);
     }
 
     #[test]

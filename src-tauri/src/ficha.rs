@@ -7,7 +7,7 @@
 //! - a edição fica só no catálogo: nenhum arquivo é alterado.
 
 use crate::acervo::{self, EstadoEsquema};
-use crate::esquema::{EsquemaCompilado, FACETA_DOSSIE, FACETA_TIPO, TipoFaceta, normalizar};
+use crate::esquema::{EsquemaCompilado, FACETA_DOSSIE, FACETA_TIPO, TipoFaceta, normalizar, ordenar_para_lista};
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -101,11 +101,15 @@ pub fn montar(conn: &Connection, id: i64, esquema: &EsquemaCompilado) -> Result<
         tipo: FACETA_TIPO.into(),
         multipla: false,
         aceita_novos: false,
-        opcoes: e
-            .tipos
-            .iter()
-            .map(|t| Opcao { valor: t.codigo.clone(), rotulo: t.nome.clone() })
-            .collect(),
+        opcoes: {
+            let mut o: Vec<Opcao> = e
+                .tipos
+                .iter()
+                .map(|t| Opcao { valor: t.codigo.clone(), rotulo: t.nome.clone() })
+                .collect();
+            ordenar_para_lista(&mut o, |x| &x.valor);
+            o
+        },
         automaticos: de(FACETA_TIPO, "automatica"),
         manuais: de(FACETA_TIPO, "manual"),
         editavel: true,
@@ -117,11 +121,17 @@ pub fn montar(conn: &Connection, id: i64, esquema: &EsquemaCompilado) -> Result<
             tipo: nome_tipo(f.tipo).into(),
             multipla: f.multipla,
             aceita_novos: f.novos_valores || f.valores.is_empty(),
-            opcoes: f
-                .valores
-                .iter()
-                .map(|v| Opcao { valor: v.clone(), rotulo: String::new() })
-                .collect(),
+            opcoes: {
+                let mut o: Vec<Opcao> = f
+                    .valores
+                    .iter()
+                    .map(|v| Opcao { valor: v.clone(), rotulo: String::new() })
+                    .collect();
+                if !f.manter_ordem {
+                    ordenar_para_lista(&mut o, |x| &x.valor);
+                }
+                o
+            },
             automaticos: de(&f.codigo, "automatica"),
             manuais: de(&f.codigo, "manual"),
             editavel: true,
