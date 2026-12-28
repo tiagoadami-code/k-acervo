@@ -69,15 +69,15 @@ pub fn info(leitor: &LeitorPdf, caminho: &Path, abrir_da_nuvem: bool) -> InfoPre
         Ok(m) => m,
         Err(_) => return vazia(tipo, false, Some("O arquivo não foi encontrado.".into())),
     };
-    let na_nuvem = somente_na_nuvem(&meta);
+    let na_nuvem = somente_na_nuvem(caminho, &meta);
+    if na_nuvem && !abrir_da_nuvem {
+        return vazia(tipo, true, None);
+    }
     if tipo == "imagem" {
         if meta.len() > IMAGEM_MAXIMA {
             return vazia(tipo, na_nuvem, Some("Imagem grande demais para pré-visualizar.".into()));
         }
         return InfoPrevia { tipo, paginas: 1, tamanhos: Vec::new(), na_nuvem, erro: None };
-    }
-    if na_nuvem && !abrir_da_nuvem {
-        return vazia(tipo, true, None);
     }
     let Some(pdfium) = leitor.pdfium() else {
         return vazia(tipo, na_nuvem, Some(leitor.falha.clone().unwrap_or_default()));
@@ -105,8 +105,36 @@ fn motivo(e: &PdfiumError) -> String {
     }
 }
 
+/// Recusa o arquivo só na nuvem quando a pessoa não pediu para baixá-lo.
+fn conferir_nuvem(caminho: &Path, abrir_da_nuvem: bool) -> Result<(), String> {
+    let meta = std::fs::metadata(caminho).map_err(|_| "O arquivo não foi encontrado.".to_string())?;
+    if somente_na_nuvem(caminho, &meta) && !abrir_da_nuvem {
+        return Err(NA_NUVEM.into());
+    }
+    Ok(())
+}
+
+const NA_NUVEM: &str = "Este arquivo está só na nuvem: peça “Baixar e mostrar” para vê-lo.";
+
+/// Lê a imagem para a pré-visualização e devolve o conteúdo e o tipo MIME.
+/// Arquivo só na nuvem só é lido (e baixado) com `abrir_da_nuvem`.
+pub fn ler_imagem(caminho: &Path, abrir_da_nuvem: bool) -> Result<(Vec<u8>, &'static str), String> {
+    let mime = mime_imagem(caminho).ok_or("Este documento não é uma imagem.")?;
+    conferir_nuvem(caminho, abrir_da_nuvem)?;
+    let bytes = std::fs::read(caminho).map_err(|e| format!("Não foi possível ler o arquivo: {e}"))?;
+    Ok((bytes, mime))
+}
+
 /// Desenha uma página do PDF (a primeira é a 1) na largura pedida e devolve um JPEG.
-pub fn desenhar_pagina(leitor: &LeitorPdf, caminho: &Path, pagina: usize, largura: u32) -> Result<Vec<u8>, String> {
+/// Arquivo só na nuvem só é aberto (e baixado) com `abrir_da_nuvem`.
+pub fn desenhar_pagina(
+    leitor: &LeitorPdf,
+    caminho: &Path,
+    pagina: usize,
+    largura: u32,
+    abrir_da_nuvem: bool,
+) -> Result<Vec<u8>, String> {
+    conferir_nuvem(caminho, abrir_da_nuvem)?;
     let pdfium = leitor.pdfium().ok_or_else(|| leitor.falha.clone().unwrap_or_default())?;
     let doc = pdfium.load_pdf_from_file(caminho, None).map_err(|e| motivo(&e))?;
     let indice = pagina.checked_sub(1).ok_or("Página inválida.")?;
@@ -151,6 +179,40 @@ mod testes {
     }
 
     #[test]
+    fn imagem_so_na_nuvem_espera_o_pedido_para_baixar() {
+        let pasta = tempfile::tempdir().unwrap();
+        let png = pasta.path().join("Foto – nº 2.png");
+        fs::write(&png, [137, 80, 78, 71]).unwrap();
+        let l = leitor_vazio();
+        crate::varredura::nuvem_de_teste::marcar(&png);
+        let i = info(&l, &png, false);
+        assert_eq!((i.tipo, i.paginas, i.na_nuvem, i.erro.clone()), ("imagem", 0, true, None));
+        assert!(ler_imagem(&png, false).is_err(), "sem o pedido, a imagem não é lida");
+
+        // A pessoa clicou em "Baixar e mostrar".
+        let i = info(&l, &png, true);
+        assert_eq!((i.tipo, i.paginas, i.na_nuvem), ("imagem", 1, true));
+        let (bytes, mime) = ler_imagem(&png, true).unwrap();
+        assert_eq!((bytes.len(), mime), (4, "image/png"));
+        crate::varredura::nuvem_de_teste::desmarcar(&png);
+
+        assert!(ler_imagem(&png, false).is_ok(), "no disco, não precisa de pedido");
+    }
+
+    #[test]
+    fn pdf_so_na_nuvem_nao_e_aberto_sem_pedido() {
+        let pasta = tempfile::tempdir().unwrap();
+        let pdf = pasta.path().join("a.pdf");
+        fs::write(&pdf, "qualquer").unwrap();
+        let l = leitor_vazio();
+        crate::varredura::nuvem_de_teste::marcar(&pdf);
+        let i = info(&l, &pdf, false);
+        assert_eq!((i.paginas, i.na_nuvem, i.erro.clone()), (0, true, None));
+        assert_eq!(desenhar_pagina(&l, &pdf, 1, 400, false).unwrap_err(), NA_NUVEM);
+        crate::varredura::nuvem_de_teste::desmarcar(&pdf);
+    }
+
+    #[test]
     fn desenha_paginas_do_pdf() {
         let Some(l) = leitor() else { return };
         let pasta = tempfile::tempdir().unwrap();
@@ -160,10 +222,10 @@ mod testes {
         assert_eq!((i.tipo, i.paginas, i.erro.clone()), ("pdf", 3, None));
         // A4 em pontos: 595 x 842.
         assert!((i.tamanhos[0][0] - 595.0).abs() < 2.0 && (i.tamanhos[0][1] - 842.0).abs() < 2.0);
-        let jpeg = desenhar_pagina(l, &pdf, 2, 400).unwrap();
+        let jpeg = desenhar_pagina(l, &pdf, 2, 400, false).unwrap();
         assert_eq!(&jpeg[..3], &[0xFF, 0xD8, 0xFF], "deve ser um JPEG");
-        assert!(desenhar_pagina(l, &pdf, 4, 400).is_err());
-        assert!(desenhar_pagina(l, &pdf, 0, 400).is_err());
+        assert!(desenhar_pagina(l, &pdf, 4, 400, false).is_err());
+        assert!(desenhar_pagina(l, &pdf, 0, 400, false).is_err());
         // Arquivo que não é PDF de verdade.
         let falso = pasta.path().join("falso.pdf");
         fs::write(&falso, "não sou pdf").unwrap();

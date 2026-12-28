@@ -9,6 +9,7 @@
 //!   e mantém o documento (e, no futuro, a ficha);
 //! - caminho novo sem correspondência → novo documento;
 //! - documento catalogado que não foi encontrado → marcado como ausente (nunca é apagado);
+//! - arquivo só na nuvem já catalogado → continua presente, sem ser lido (ler o baixaria);
 //! - mesmo hash em caminhos diferentes → duplicado, listado para a pessoa decidir.
 
 use rusqlite::{Connection, OptionalExtension, params};
@@ -195,18 +196,27 @@ pub fn varrer_varias(
                         continue;
                     }
                 };
-                if somente_na_nuvem(&meta) {
-                    // Ler o arquivo faria o OneDrive/Google Drive baixá-lo inteiro.
-                    resumo.somente_nuvem += 1;
-                    continue;
-                }
-                let tamanho = meta.len() as i64;
-                let modificado_em = data_modificacao(&meta);
-
                 let existente: Option<(i64, String, i64, i64)> = buscar
                     .query_row([&caminho], |l| Ok((l.get(0)?, l.get(1)?, l.get(2)?, l.get(3)?)))
                     .optional()
                     .map_err(erro_bd)?;
+
+                if somente_na_nuvem(&caminho_buf, &meta) {
+                    // Ler o arquivo faria o OneDrive/Google Drive baixá-lo inteiro. Se o caminho
+                    // já está no catálogo, o documento continua presente, com o hash, o tamanho
+                    // e a data guardados: assim ele não vira "ausente", uma cópia não leva a
+                    // ficha dele, e, quando voltar ao disco, a data diferente faz o hash ser
+                    // conferido. Caminho novo só na nuvem fica para quando for baixado.
+                    resumo.somente_nuvem += 1;
+                    if let Some((id, hash, tam, m)) = existente {
+                        marcar_visto
+                            .execute(params![id, t.id_varredura, hash, tam, m])
+                            .map_err(erro_bd)?;
+                    }
+                    continue;
+                }
+                let tamanho = meta.len() as i64;
+                let modificado_em = data_modificacao(&meta);
 
                 match existente {
                     Some((id, hash, tam, m)) if tam == tamanho && m == modificado_em => {
@@ -473,8 +483,23 @@ fn data_modificacao(meta: &Metadata) -> i64 {
 }
 
 /// Arquivo do OneDrive/Google Drive que está só na nuvem (marcador, sem o conteúdo no disco).
+/// Nos testes, também os arquivos marcados com [`nuvem_de_teste::marcar`].
+pub(crate) fn somente_na_nuvem(caminho: &Path, meta: &Metadata) -> bool {
+    marcado_no_teste(caminho) || atributos_de_nuvem(meta)
+}
+
+#[cfg(test)]
+fn marcado_no_teste(caminho: &Path) -> bool {
+    nuvem_de_teste::contem(caminho)
+}
+
+#[cfg(not(test))]
+fn marcado_no_teste(_caminho: &Path) -> bool {
+    false
+}
+
 #[cfg(windows)]
-pub(crate) fn somente_na_nuvem(meta: &Metadata) -> bool {
+fn atributos_de_nuvem(meta: &Metadata) -> bool {
     use std::os::windows::fs::MetadataExt;
     const OFFLINE: u32 = 0x0000_1000;
     const RECALL_ON_OPEN: u32 = 0x0004_0000;
@@ -483,8 +508,32 @@ pub(crate) fn somente_na_nuvem(meta: &Metadata) -> bool {
 }
 
 #[cfg(not(windows))]
-pub(crate) fn somente_na_nuvem(_meta: &Metadata) -> bool {
+fn atributos_de_nuvem(_meta: &Metadata) -> bool {
     false
+}
+
+/// Nos testes, simula arquivos "só na nuvem" (não dá para criá-los de verdade).
+#[cfg(test)]
+pub(crate) mod nuvem_de_teste {
+    use std::cell::RefCell;
+    use std::collections::HashSet;
+    use std::path::{Path, PathBuf};
+
+    thread_local! {
+        static NA_NUVEM: RefCell<HashSet<PathBuf>> = RefCell::new(HashSet::new());
+    }
+
+    pub fn marcar(caminho: &Path) {
+        NA_NUVEM.with(|n| n.borrow_mut().insert(caminho.to_path_buf()));
+    }
+
+    pub fn desmarcar(caminho: &Path) {
+        NA_NUVEM.with(|n| n.borrow_mut().remove(caminho));
+    }
+
+    pub fn contem(caminho: &Path) -> bool {
+        NA_NUVEM.with(|n| n.borrow().contains(caminho))
+    }
 }
 
 fn erro_bd(e: rusqlite::Error) -> String {
@@ -606,6 +655,98 @@ mod testes {
         let r = varrer_sem_progresso(&mut conn, dir.path());
         assert_eq!((r.movidos, r.novos), (1, 0));
         assert_eq!(id_de(&conn, &novo), id);
+    }
+
+    fn ausente(conn: &Connection, id: i64) -> bool {
+        conn.query_row("SELECT ausente_desde IS NOT NULL FROM documento WHERE id = ?1", [id], |l| {
+            l.get(0)
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn arquivo_que_ficou_so_na_nuvem_continua_presente() {
+        let dir = tempfile::tempdir().unwrap();
+        let arq = dir.path().join("Certidão – nº 1.pdf");
+        fs::write(&arq, "conteúdo").unwrap();
+        let mut conn = catalogo::abrir_em_memoria().unwrap();
+        varrer_sem_progresso(&mut conn, dir.path());
+        let id = id_de(&conn, &arq);
+
+        // "Liberar espaço" do OneDrive: o arquivo continua lá, mas só na nuvem.
+        nuvem_de_teste::marcar(&arq);
+        let r = varrer_sem_progresso(&mut conn, dir.path());
+        nuvem_de_teste::desmarcar(&arq);
+        assert_eq!((r.somente_nuvem, r.ausentes, r.editados), (1, 0, 0));
+        assert!(!ausente(&conn, id));
+        assert_eq!(catalogo::total_documentos(&conn).unwrap(), 1);
+
+        // De volta ao disco: o mesmo documento, sem mudança.
+        let r = varrer_sem_progresso(&mut conn, dir.path());
+        assert_eq!((r.inalterados, r.novos, r.ausentes), (1, 0, 0));
+        assert_eq!(id_de(&conn, &arq), id);
+    }
+
+    #[test]
+    fn copia_nao_leva_a_ficha_de_arquivo_so_na_nuvem() {
+        let dir = tempfile::tempdir().unwrap();
+        let original = dir.path().join("a.pdf");
+        fs::write(&original, "mesmo conteúdo").unwrap();
+        let mut conn = catalogo::abrir_em_memoria().unwrap();
+        varrer_sem_progresso(&mut conn, dir.path());
+        let id = id_de(&conn, &original);
+        conn.execute(
+            "INSERT INTO ficha (documento_id, faceta, valor, origem) VALUES (?1, 'tema', 'Tributário', 'manual')",
+            [id],
+        )
+        .unwrap();
+
+        // O original fica só na nuvem e aparece uma cópia com o mesmo conteúdo.
+        nuvem_de_teste::marcar(&original);
+        let copia = dir.path().join("copia").join("a.pdf");
+        fs::create_dir_all(copia.parent().unwrap()).unwrap();
+        fs::write(&copia, "mesmo conteúdo").unwrap();
+        let r = varrer_sem_progresso(&mut conn, dir.path());
+        nuvem_de_teste::desmarcar(&original);
+        assert_eq!((r.movidos, r.novos, r.copias, r.ausentes), (0, 1, 1, 0));
+        assert_eq!(id_de(&conn, &original), id, "o original continua com o mesmo documento");
+        assert_ne!(id_de(&conn, &copia), id);
+        let manual: String = conn
+            .query_row("SELECT valor FROM ficha WHERE documento_id = ?1 AND origem = 'manual'", [id], |l| {
+                l.get(0)
+            })
+            .unwrap();
+        assert_eq!(manual, "Tributário");
+    }
+
+    #[test]
+    fn ausente_que_esta_so_na_nuvem_volta_a_ficar_presente() {
+        // Catálogo marcado como ausente por uma versão anterior (que pulava esses arquivos).
+        let dir = tempfile::tempdir().unwrap();
+        let arq = dir.path().join("a.pdf");
+        fs::write(&arq, "a").unwrap();
+        let mut conn = catalogo::abrir_em_memoria().unwrap();
+        varrer_sem_progresso(&mut conn, dir.path());
+        let id = id_de(&conn, &arq);
+        conn.execute("UPDATE documento SET ausente_desde = datetime('now') WHERE id = ?1", [id]).unwrap();
+
+        nuvem_de_teste::marcar(&arq);
+        varrer_sem_progresso(&mut conn, dir.path());
+        nuvem_de_teste::desmarcar(&arq);
+        assert!(!ausente(&conn, id));
+    }
+
+    #[test]
+    fn arquivo_novo_so_na_nuvem_espera_ser_baixado() {
+        let dir = tempfile::tempdir().unwrap();
+        let arq = dir.path().join("a.pdf");
+        fs::write(&arq, "a").unwrap();
+        let mut conn = catalogo::abrir_em_memoria().unwrap();
+        nuvem_de_teste::marcar(&arq);
+        let r = varrer_sem_progresso(&mut conn, dir.path());
+        nuvem_de_teste::desmarcar(&arq);
+        assert_eq!((r.somente_nuvem, r.novos), (1, 0));
+        assert_eq!(catalogo::total_documentos(&conn).unwrap(), 0);
     }
 
     #[test]

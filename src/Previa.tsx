@@ -156,7 +156,7 @@ export default function Previa({ documentoId, versaoArquivo, pagina, onAbrir }: 
     return <p className="vazio">Este formato não tem pré-visualização. Use “Abrir” para ver no programa padrão.</p>;
   }
   if (info.erro) return <p className="vazio">{info.erro}</p>;
-  if (info.na_nuvem && info.tipo === "pdf" && info.paginas === 0) {
+  if (info.na_nuvem && info.paginas === 0) {
     return (
       <div className="previa-aviso">
         <p>Este arquivo está só na nuvem (OneDrive/Google Drive). Para mostrá-lo, o Windows precisa baixá-lo.</p>
@@ -171,6 +171,8 @@ export default function Previa({ documentoId, versaoArquivo, pagina, onAbrir }: 
   // Pede a imagem na resolução da tela, arredondada (reaproveita as já desenhadas ao arrastar).
   const pixels = Math.min(3000, Math.ceil((larguraPagina * (window.devicePixelRatio || 1)) / 200) * 200);
   const v = encodeURIComponent(versaoArquivo);
+  // Arquivo só na nuvem: a pessoa já pediu "Baixar e mostrar" (senão o núcleo recusa).
+  const nuvem = info.na_nuvem ? "&nuvem=1" : "";
 
   return (
     <div className="previa">
@@ -215,7 +217,7 @@ export default function Previa({ documentoId, versaoArquivo, pagina, onAbrir }: 
           <img
             className="previa-imagem"
             style={{ width: zoom === 1 ? undefined : `${larguraPagina}px`, maxWidth: zoom === 1 ? "100%" : "none" }}
-            src={`${BASE}/arquivo?doc=${documentoId}&v=${v}`}
+            src={`${BASE}/arquivo?doc=${documentoId}&v=${v}${nuvem}`}
             alt=""
             onError={() => setErro("Não foi possível mostrar esta imagem.")}
           />
@@ -234,7 +236,7 @@ export default function Previa({ documentoId, versaoArquivo, pagina, onAbrir }: 
               >
                 {largura > 0 && visiveis.has(i + 1) ? (
                   <img
-                    src={`${BASE}/pagina?doc=${documentoId}&p=${i + 1}&w=${pixels}&v=${v}`}
+                    src={`${BASE}/pagina?doc=${documentoId}&p=${i + 1}&w=${pixels}&v=${v}${nuvem}`}
                     alt={`Página ${i + 1}`}
                     loading="lazy"
                     draggable={false}

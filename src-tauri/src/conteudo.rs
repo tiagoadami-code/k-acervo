@@ -335,7 +335,7 @@ pub fn trecho(conn: &Connection, rowid: i64, consulta: &str) -> rusqlite::Result
 /// desde a varredura: o vigia vai atualizar o hash e ele volta a ficar pendente).
 pub fn ler_arquivo(leitor: &LeitorPdf, caminho: &Path, hash: &str) -> Option<Leitura> {
     let meta = std::fs::metadata(caminho).ok()?;
-    if !meta.is_file() || somente_na_nuvem(&meta) {
+    if !meta.is_file() || somente_na_nuvem(caminho, &meta) {
         return None;
     }
     let ext = extensao(caminho);

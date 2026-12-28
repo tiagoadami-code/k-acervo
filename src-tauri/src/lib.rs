@@ -590,6 +590,7 @@ async fn info_previa(
 /// Atende os pedidos da tela ao endereço interno da pré-visualização. Só entrega documentos
 /// do catálogo, procurados pelo número (nunca por um caminho vindo da tela):
 /// `/pagina?doc=ID&p=N&w=LARGURA` (página do PDF em JPEG) e `/arquivo?doc=ID` (imagem).
+/// Arquivo só na nuvem só é entregue (e baixado) com `&nuvem=1`.
 fn responder_previa(app: &tauri::AppHandle, pedido: &tauri::http::Request<Vec<u8>>) -> tauri::http::Response<Vec<u8>> {
     use tauri::http::{header, Response, StatusCode};
     let erro = |status: StatusCode, msg: String| {
@@ -608,6 +609,8 @@ fn responder_previa(app: &tauri::AppHandle, pedido: &tauri::http::Request<Vec<u8
         .filter_map(|p| p.split_once('='))
         .collect();
     let numero = |nome: &str| parametros.get(nome).and_then(|v| v.parse::<i64>().ok());
+    // `nuvem=1`: a pessoa pediu "Baixar e mostrar" para um arquivo que está só na nuvem.
+    let abrir_da_nuvem = numero("nuvem") == Some(1);
     let Some(estado) = app.try_state::<Estado>() else {
         return erro(StatusCode::SERVICE_UNAVAILABLE, "O catálogo ainda não abriu.".into());
     };
@@ -622,20 +625,15 @@ fn responder_previa(app: &tauri::AppHandle, pedido: &tauri::http::Request<Vec<u8
         "/pagina" => {
             let pagina = numero("p").unwrap_or(1).max(1) as usize;
             let largura = numero("w").unwrap_or(800).clamp(100, previa::LARGURA_MAXIMA as i64) as u32;
-            match previa::desenhar_pagina(&estado.pdf, &caminho, pagina, largura) {
+            match previa::desenhar_pagina(&estado.pdf, &caminho, pagina, largura, abrir_da_nuvem) {
                 Ok(jpeg) => (jpeg, "image/jpeg"),
                 Err(e) => return erro(StatusCode::UNPROCESSABLE_ENTITY, e),
             }
         }
-        "/arquivo" => {
-            let Some(mime) = previa::mime_imagem(&caminho) else {
-                return erro(StatusCode::BAD_REQUEST, "Este documento não é uma imagem.".into());
-            };
-            match std::fs::read(&caminho) {
-                Ok(bytes) => (bytes, mime),
-                Err(e) => return erro(StatusCode::NOT_FOUND, format!("Não foi possível ler o arquivo: {e}")),
-            }
-        }
+        "/arquivo" => match previa::ler_imagem(&caminho, abrir_da_nuvem) {
+            Ok(imagem) => imagem,
+            Err(e) => return erro(StatusCode::UNPROCESSABLE_ENTITY, e),
+        },
         _ => return erro(StatusCode::NOT_FOUND, "Endereço desconhecido.".into()),
     };
     Response::builder()
