@@ -283,7 +283,7 @@ const TelaBusca = forwardRef<BuscaRef, Props>(function TelaBusca(
         <input
           ref={entrada}
           className="busca-entrada"
-          placeholder="Buscar por nome, cliente, tipo de documento, competência ou texto do documento… (Ctrl + K)"
+          placeholder="Buscar por nome, cliente, tipo de arquivo, competência ou texto do documento… (Ctrl + K)"
           value={filtros.texto}
           onChange={(e) => setFiltros((f) => ({ ...f, texto: e.target.value }))}
           onKeyDown={teclas}
@@ -358,7 +358,7 @@ const TelaBusca = forwardRef<BuscaRef, Props>(function TelaBusca(
         <div className="filtros-ativos">
           {filtros.pasta !== null && (
             <span className="filtro-ativo" onClick={() => setFiltros((f) => ({ ...f, pasta: null }))}>
-              Acervo: {resultado?.acervos[filtros.pasta] ?? filtros.pasta} ✕
+              Gabinete: {resultado?.acervos[filtros.pasta] ?? filtros.pasta} ✕
             </span>
           )}
           {filtros.situacao !== null && (
@@ -411,7 +411,7 @@ const TelaBusca = forwardRef<BuscaRef, Props>(function TelaBusca(
           <aside className="busca-filtros">
             {resultado.pastas.length > 1 || filtros.pasta !== null
               ? grupo(
-                  "Acervo",
+                  "Gabinete",
                   "pasta",
                   resultado.pastas,
                   (v) => filtros.pasta === v,
@@ -542,7 +542,7 @@ const TelaBusca = forwardRef<BuscaRef, Props>(function TelaBusca(
                           </button>
                           <button
                             className="secundario pequeno"
-                            title="Mostrar o documento na navegação (dossiê, pasta e arquivo)"
+                            title="Mostrar o documento na navegação (gaveta, pasta e arquivo)"
                             onClick={() => onIrPara({ raiz: d.pasta, caminho: d.caminho, documentoId: d.id, pagina: d.pagina })}
                           >
                             Ir para

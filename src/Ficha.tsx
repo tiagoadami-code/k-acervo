@@ -251,7 +251,7 @@ export default function TelaFicha({ documentoId, onFechar, onSalvo }: Props) {
                             title={
                               f.automaticos.length
                                 ? ""
-                                : "Sem valor automático: a faceta ficará vazia"
+                                : "Sem valor automático: o detalhe ficará vazio"
                             }
                             onClick={() => setVoltar((l) => [...l, f.codigo])}
                           >

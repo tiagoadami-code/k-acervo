@@ -291,7 +291,7 @@ impl EsquemaCompilado {
             Some(d) => match compilar_padrao_dossie(d) {
                 Ok(re) => Some(re),
                 Err(e) => {
-                    erros.push(format!("Padrão de pasta do dossiê: {e}"));
+                    erros.push(format!("Padrão de pasta da gaveta: {e}"));
                     None
                 }
             },
@@ -337,8 +337,8 @@ impl EsquemaCompilado {
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default();
             format!(
-                "Esta pasta parece ser um dossiê ({}: \"{nome}\"). O esquema {} deve ficar na \
-                 pasta que contém os dossiês{}, e é ela que deve ser vigiada.",
+                "Esta pasta parece ser uma gaveta ({}: \"{nome}\"). O esquema {} deve ficar na \
+                 pasta que contém as gavetas{}, e é ela que deve ser vigiada.",
                 cfg.nome,
                 self.esquema.acervo.nome,
                 if acima.is_empty() { String::new() } else { format!(" (ex.: \"{acima}\" ou outra acima)") }
@@ -356,9 +356,9 @@ impl EsquemaCompilado {
             .collect();
         facetas.insert(
             FACETA_DOSSIE.into(),
-            self.esquema.dossie.as_ref().map(|d| d.nome.clone()).unwrap_or("Dossiê".into()),
+            self.esquema.dossie.as_ref().map(|d| d.nome.clone()).unwrap_or("Gaveta".into()),
         );
-        facetas.insert(FACETA_TIPO.into(), "Tipo de documento".into());
+        facetas.insert(FACETA_TIPO.into(), "Tipo de arquivo".into());
         Rotulos {
             acervo: self.esquema.acervo.nome.clone(),
             facetas,
@@ -394,12 +394,12 @@ impl EsquemaCompilado {
             None => pastas,
             Some(cfg) => {
                 let Some((pasta_dossie, resto)) = pastas.split_first() else {
-                    return excecao(valores, "Arquivo solto na pasta do acervo, fora de um dossiê");
+                    return excecao(valores, "Arquivo solto na pasta do gabinete, fora de uma gaveta");
                 };
                 valores.push((FACETA_DOSSIE.into(), pasta_dossie.clone()));
                 if let Some(prefixo) = &cfg.especiais {
                     if pasta_dossie.starts_with(prefixo.as_str()) {
-                        return excecao(valores, "Dossiê especial");
+                        return excecao(valores, "Gaveta especial");
                     }
                 }
                 match self.dossie_re.as_ref().and_then(|re| re.captures(pasta_dossie)) {
@@ -407,7 +407,7 @@ impl EsquemaCompilado {
                     None => {
                         return excecao(
                             valores,
-                            &format!("Pasta fora do padrão de dossiê ({})", cfg.padrao_pasta),
+                            &format!("Pasta fora do padrão de gaveta ({})", cfg.padrao_pasta),
                         );
                     }
                 }
@@ -526,7 +526,7 @@ impl EsquemaCompilado {
                         valores: candidato,
                         situacao: Situacao::ForaDoLugar,
                         motivo: format!(
-                            "O nome tem o código {no_nome}, mas o dossiê é {da_pasta}"
+                            "O nome tem o código {no_nome}, mas a gaveta é {da_pasta}"
                         ),
                     };
                 }
@@ -550,7 +550,7 @@ impl EsquemaCompilado {
                 (None, _) => Classificacao {
                     valores: candidato,
                     situacao: Situacao::ForaDoLugar,
-                    motivo: "Não foi possível saber o tipo de documento pela pasta".into(),
+                    motivo: "Não foi possível saber o tipo de arquivo pela pasta".into(),
                 },
             };
         }
@@ -562,7 +562,7 @@ impl EsquemaCompilado {
         Classificacao {
             valores,
             situacao: Situacao::ForaDoPadrao,
-            motivo: "O nome não segue a regra de nome do acervo".into(),
+            motivo: "O nome não segue a regra de nome do gabinete".into(),
         }
     }
 
@@ -614,10 +614,10 @@ fn validar(e: &Esquema, erros: &mut Vec<String>) {
     let mut codigos: HashSet<&str> = HashSet::new();
     for f in &e.facetas {
         if f.codigo == FACETA_DOSSIE || f.codigo == FACETA_TIPO || f.codigo == REFERENCIA {
-            erros.push(format!("A faceta \"{}\" é reservada do motor", f.codigo));
+            erros.push(format!("O detalhe \"{}\" é reservado do motor", f.codigo));
         }
         if !codigos.insert(&f.codigo) {
-            erros.push(format!("Faceta repetida: {}", f.codigo));
+            erros.push(format!("Detalhe repetido: {}", f.codigo));
         }
     }
     let faceta_existe = |c: &str| c == FACETA_TIPO || c == FACETA_DOSSIE || codigos.contains(c);
@@ -625,7 +625,7 @@ fn validar(e: &Esquema, erros: &mut Vec<String>) {
     let mut tipos: HashSet<&str> = HashSet::new();
     for t in &e.tipos {
         if !tipos.insert(&t.codigo) {
-            erros.push(format!("Tipo de documento repetido: {}", t.codigo));
+            erros.push(format!("Tipo de arquivo repetido: {}", t.codigo));
         }
         if t.pasta.is_none() && t.destino.is_empty() {
             erros.push(format!("O tipo {} não tem pasta de destino", t.codigo));
@@ -634,7 +634,7 @@ fn validar(e: &Esquema, erros: &mut Vec<String>) {
             match e.facetas.iter().find(|f| &f.codigo == d) {
                 Some(f) if matches!(f.tipo, TipoFaceta::Data | TipoFaceta::Periodo) => {}
                 _ => erros.push(format!(
-                    "Tipo {}: data_que_vale \"{d}\" precisa ser uma faceta de data ou período",
+                    "Tipo {}: data_que_vale \"{d}\" precisa ser um detalhe de data ou período",
                     t.codigo
                 )),
             }
@@ -643,14 +643,14 @@ fn validar(e: &Esquema, erros: &mut Vec<String>) {
         let quandos = t.destino.iter().flat_map(|d| d.quando.iter());
         for (f, v) in fixos.chain(quandos) {
             if !faceta_existe(f) {
-                erros.push(format!("Tipo {}: faceta desconhecida \"{f}\"", t.codigo));
+                erros.push(format!("Tipo {}: detalhe desconhecido \"{f}\"", t.codigo));
             } else if let Some(fc) = e.facetas.iter().find(|x| &x.codigo == f) {
                 if !fc.valores.is_empty()
                     && !fc.novos_valores
                     && !fc.valores.iter().any(|x| normalizar(x) == normalizar(v))
                 {
                     erros.push(format!(
-                        "Tipo {}: \"{v}\" não está na lista da faceta {f}",
+                        "Tipo {}: \"{v}\" não está na lista do detalhe {f}",
                         t.codigo
                     ));
                 }
@@ -660,7 +660,7 @@ fn validar(e: &Esquema, erros: &mut Vec<String>) {
     for r in &e.regras {
         for f in r.quando.keys() {
             if !faceta_existe(f) {
-                erros.push(format!("Regra de nome \"{}\": faceta desconhecida \"{f}\"", r.padrao));
+                erros.push(format!("Regra de nome \"{}\": detalhe desconhecido \"{f}\"", r.padrao));
             }
         }
         if let Some(t) = r.quando.get(FACETA_TIPO) {
@@ -741,7 +741,7 @@ fn trecho_regex(e: &Esquema, faceta: &str, formato: Option<&str>) -> Result<Stri
         .facetas
         .iter()
         .find(|f| f.codigo == faceta)
-        .ok_or_else(|| format!("faceta desconhecida \"{faceta}\""))?;
+        .ok_or_else(|| format!("detalhe desconhecido \"{faceta}\""))?;
     match f.tipo {
         TipoFaceta::Data | TipoFaceta::Periodo => {
             trecho_data(formato.unwrap_or(if f.tipo == TipoFaceta::Data { "AAAA-MM-DD" } else { "AAAA-MM" }))
@@ -995,8 +995,8 @@ mod testes {
             (r"0123 - X\_LEGADO\2023\qualquer coisa.pdf", "Legado"),
             (r"0123 - X\20_FISCAL\2026\2026-11\NFE\35261112345678000199550010000012341000012345.xml", "XML"),
             (r"##01_ENTRADA_GERAL\scan001.pdf", "especial"),
-            (r"XANZILIO\_LEGADO\README.md", "dossiê"),
-            (r"solto.pdf", "fora de um dossiê"),
+            (r"XANZILIO\_LEGADO\README.md", "gaveta"),
+            (r"solto.pdf", "fora de uma gaveta"),
         ] {
             let r = p.classificar(&caminho(c));
             assert_eq!(r.situacao, Situacao::Excecao, "{c}");
@@ -1046,7 +1046,7 @@ mod testes {
         "#;
         let erro = EsquemaCompilado::de_texto(texto).err().unwrap();
         assert!(erro.contains("não tem pasta de destino"), "{erro}");
-        assert!(erro.contains("faceta desconhecida \"natureza\""), "{erro}");
+        assert!(erro.contains("detalhe desconhecido \"natureza\""), "{erro}");
     }
 
     #[test]

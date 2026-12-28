@@ -309,7 +309,7 @@ function App() {
         `Hoje: ${pasta}\nPassa a ser: ${acima}\n\n` +
         `• O arquivo k-acervo.esquema.toml sai de "${nome}" e vai para a pasta acima ` +
         "(se a pasta acima já tiver um, o dela é mantido).\n" +
-        "• Todos os dossiês da pasta acima passam a ser vigiados.\n" +
+        "• Todas as gavetas da pasta acima passam a ser vigiadas.\n" +
         "• Nenhum documento é movido ou renomeado, e as fichas são mantidas.",
       { title: "K-Acervo", kind: "info", okLabel: "Trocar", cancelLabel: "Cancelar" },
     );
@@ -434,7 +434,7 @@ function App() {
           ) : (
             <table className="pastas">
               <thead>
-                <tr><th>Pasta</th><th>Acervo</th><th>Documentos</th><th>Situação</th><th></th></tr>
+                <tr><th>Pasta</th><th>Gabinete</th><th>Documentos</th><th>Situação</th><th></th></tr>
               </thead>
               <tbody>
                 {pastas.map((p) => (
@@ -446,7 +446,7 @@ function App() {
                           <strong>{p.acervo}</strong>{" "}
                           <button
                             className="secundario pequeno botao-cadastro"
-                            title="Facetas e tipos de documento deste acervo"
+                            title="Detalhes e tipos de arquivo deste gabinete"
                             onClick={() => setCadastroDe(p.caminho)}
                           >
                             ⚙ Cadastro do esquema…

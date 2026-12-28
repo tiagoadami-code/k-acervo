@@ -363,7 +363,7 @@ fn trocar_pela_pasta_acima(
     let (acima, resultado) = acervo::levar_esquema_para_cima(&raiz)?;
     let aviso = match resultado {
         acervo::EsquemaLevado::PastaAcimaJaTinha => Some(format!(
-            "A pasta acima já tinha esquema, e ele foi mantido. O {} que estava no dossiê \
+            "A pasta acima já tinha esquema, e ele foi mantido. O {} que estava na gaveta \
              ficou lá (o app o ignora); você pode apagá-lo pelo Explorador.",
             esquema::ARQUIVO_ESQUEMA
         )),

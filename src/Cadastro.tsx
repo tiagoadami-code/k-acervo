@@ -57,7 +57,7 @@ function codigoDeFaceta(nome: string): string {
     .replace(/^(\d)/, "f_$1");
 }
 
-/** Código de tipo de documento: maiúsculas sem acento, números e "-". */
+/** Código de tipo de arquivo: maiúsculas sem acento, números e "-". */
 function codigoDeTipo(texto: string): string {
   return texto
     .normalize("NFD")
@@ -188,11 +188,11 @@ export default function TelaCadastro({ pasta, onFechar, onSalvo }: Props) {
     const nome = novaFaceta.nome.trim();
     const codigo = codigoDeFaceta(nome);
     if (!nome || !codigo) {
-      setErro("Dê um nome à faceta nova.");
+      setErro("Dê um nome ao detalhe novo.");
       return;
     }
     if (facetas.some((f) => f.codigo === codigo) || ["dossie", "tipo_documento", "referencia"].includes(codigo)) {
-      setErro(`Já existe uma faceta com o código "${codigo}". Escolha outro nome.`);
+      setErro(`Já existe um detalhe com o código "${codigo}". Escolha outro nome.`);
       return;
     }
     setErro(null);
@@ -216,10 +216,10 @@ export default function TelaCadastro({ pasta, onFechar, onSalvo }: Props) {
   async function excluirFaceta(f: FacetaCadastro) {
     const n = Object.values(original?.uso[f.codigo] ?? {}).reduce((a, b) => a + b, 0);
     const ok = await ask(
-      `Excluir a faceta "${f.nome}" do esquema?` +
-        (n ? `\n\nEla aparece na ficha de ${contar(n)}.` : "") +
+      `Excluir o detalhe "${f.nome}" do esquema?` +
+        (n ? `\n\nEle aparece na ficha de ${contar(n)}.` : "") +
         "\n\nNenhum arquivo é alterado. A exclusão só é gravada quando você clicar em Salvar.",
-      { title: "K-Acervo", kind: "warning", okLabel: "Excluir faceta", cancelLabel: "Cancelar" },
+      { title: "K-Acervo", kind: "warning", okLabel: "Excluir detalhe", cancelLabel: "Cancelar" },
     );
     if (!ok) return;
     const resto = facetas.filter((x) => x.codigo !== f.codigo);
@@ -232,11 +232,11 @@ export default function TelaCadastro({ pasta, onFechar, onSalvo }: Props) {
     const nome = novoTipo.nome.trim();
     const pastaDestino = novoTipo.pasta.trim();
     if (!codigo || !nome || !pastaDestino) {
-      setErro("Preencha código, nome e pasta de destino do tipo de documento novo.");
+      setErro("Preencha código, nome e pasta de destino do tipo de arquivo novo.");
       return;
     }
     if (tipos.some((t) => t.codigo === codigo)) {
-      setErro(`Já existe o tipo de documento ${codigo}.`);
+      setErro(`Já existe o tipo de arquivo ${codigo}.`);
       return;
     }
     setErro(null);
@@ -279,7 +279,7 @@ export default function TelaCadastro({ pasta, onFechar, onSalvo }: Props) {
   async function excluirTipo(t: TipoCadastro) {
     const n = uso("tipo_documento", t.codigo);
     const ok = await ask(
-      `Excluir o tipo de documento ${t.codigo} (${t.nome}) do esquema?` +
+      `Excluir o tipo de arquivo ${t.codigo} (${t.nome}) do esquema?` +
         (n ? `\n\nHá ${contar(n)} deste tipo no catálogo; eles passarão a aparecer como fora do padrão.` : "") +
         "\n\nNenhum arquivo é alterado. A exclusão só é gravada quando você clicar em Salvar.",
       { title: "K-Acervo", kind: "warning", okLabel: "Excluir tipo", cancelLabel: "Cancelar" },
@@ -394,10 +394,10 @@ export default function TelaCadastro({ pasta, onFechar, onSalvo }: Props) {
 
         <nav className="abas">
           <button className={aba === "facetas" ? "ativa" : ""} onClick={() => setAba("facetas")}>
-            Facetas ({facetas.length})
+            Detalhes ({facetas.length})
           </button>
           <button className={aba === "tipos" ? "ativa" : ""} onClick={() => setAba("tipos")}>
-            Tipos de documento ({tipos.length})
+            Tipos de arquivo ({tipos.length})
           </button>
           <button className={aba === "abreviacoes" ? "ativa" : ""} onClick={() => setAba("abreviacoes")}>
             Abreviações ({abreviacoes.length})
@@ -431,7 +431,7 @@ export default function TelaCadastro({ pasta, onFechar, onSalvo }: Props) {
                   <div className="nova-faceta">
                     <input
                       autoFocus
-                      placeholder="Nome da faceta"
+                      placeholder="Nome do detalhe"
                       value={novaFaceta.nome}
                       onChange={(e) => setNovaFaceta({ ...novaFaceta, nome: e.target.value })}
                       onKeyDown={(e) => e.key === "Enter" && criarFaceta()}
@@ -458,7 +458,7 @@ export default function TelaCadastro({ pasta, onFechar, onSalvo }: Props) {
                     className="secundario"
                     onClick={() => setNovaFaceta({ nome: "", tipo: "lista" })}
                   >
-                    + Nova faceta
+                    + Novo detalhe
                   </button>
                 )}
               </aside>
@@ -562,13 +562,13 @@ export default function TelaCadastro({ pasta, onFechar, onSalvo }: Props) {
                     </>
                   ) : (
                     <p className="dica">
-                      Faceta sem lista: o valor é livre, lido do nome do arquivo ou digitado na ficha.
+                      Detalhe sem lista: o valor é livre, lido do nome do arquivo ou digitado na ficha.
                     </p>
                   )}
 
                   <div className="perigo">
                     <button className="discreto" onClick={() => excluirFaceta(faceta)}>
-                      Excluir esta faceta…
+                      Excluir este detalhe…
                     </button>
                   </div>
                 </section>
@@ -586,7 +586,7 @@ export default function TelaCadastro({ pasta, onFechar, onSalvo }: Props) {
                   onChange={(e) => setFiltroTipos(e.target.value)}
                 />
                 <p className="dica">
-                  Pastas relativas ao dossiê. <code>{"{AAAA}"}</code> = pasta de ano,{" "}
+                  Pastas relativas à gaveta. <code>{"{AAAA}"}</code> = pasta de ano,{" "}
                   <code>{"{AAAA-MM}"}</code> = pasta de mês, <code>{"{*}"}</code> = qualquer
                   pasta, <code>**</code> = qualquer quantidade de pastas.
                 </p>
@@ -662,7 +662,7 @@ export default function TelaCadastro({ pasta, onFechar, onSalvo }: Props) {
                 </tbody>
               </table>
 
-              <h3>Incluir tipo de documento</h3>
+              <h3>Incluir tipo de arquivo</h3>
               <div className="novo-tipo">
                 <input
                   placeholder="Código (ex.: ALVARA-BOMBEIROS)"
@@ -692,7 +692,7 @@ export default function TelaCadastro({ pasta, onFechar, onSalvo }: Props) {
             <div className="abreviacoes">
               <p className="dica">
                 Na busca, digitar um lado também procura o outro: “LC 214” acha “Lei Complementar 214” e
-                vice-versa. Vale para todos os acervos. Acentos e maiúsculas não importam.
+                vice-versa. Vale para todos os gabinetes. Acentos e maiúsculas não importam.
               </p>
               <table className="tabela-tipos tabela-abreviacoes">
                 <thead>
@@ -737,7 +737,7 @@ export default function TelaCadastro({ pasta, onFechar, onSalvo }: Props) {
                   {abreviacoes.length === 0 && (
                     <tr>
                       <td colSpan={3} className="vazio">
-                        Nenhuma abreviação neste acervo.
+                        Nenhuma abreviação neste gabinete.
                       </td>
                     </tr>
                   )}

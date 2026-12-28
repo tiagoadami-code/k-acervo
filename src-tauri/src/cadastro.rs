@@ -41,7 +41,7 @@ pub struct FacetaCadastro {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DestinoCadastro {
     pub pasta: String,
-    /// Condição do destino, só para mostrar (ex.: "Tipo do arquivo = GUIA"). Vazio = sempre.
+    /// Condição do destino, só para mostrar (ex.: "Documento = GUIA"). Vazio = sempre.
     #[serde(default)]
     pub condicao: String,
 }
@@ -216,19 +216,19 @@ pub fn aplicar(texto: &str, novo: &CadastroEditado) -> Result<(String, Vec<Strin
     for antes in &facetas_antes {
         if !novo.facetas.iter().any(|f| f.codigo == antes.codigo) {
             remover_tabela(&mut doc, "faceta", &antes.codigo);
-            mudancas.push(format!("Faceta excluída: {}", antes.nome));
+            mudancas.push(format!("Detalhe excluído: {}", antes.nome));
         }
     }
     for f in &novo.facetas {
         match facetas_antes.iter().find(|a| a.codigo == f.codigo) {
             None => {
                 adicionar_tabela(&mut doc, "faceta", tabela_faceta(f));
-                mudancas.push(format!("Faceta nova: {}", f.nome));
+                mudancas.push(format!("Detalhe novo: {}", f.nome));
             }
             Some(antes) if antes != f => {
                 if antes.tipo != f.tipo {
                     return Err(format!(
-                        "Faceta {}: o tipo de uma faceta existente não pode ser trocado aqui",
+                        "Detalhe {}: o tipo de um detalhe existente não pode ser trocado aqui",
                         antes.nome
                     ));
                 }
@@ -236,31 +236,31 @@ pub fn aplicar(texto: &str, novo: &CadastroEditado) -> Result<(String, Vec<Strin
                 let rotulo = &antes.nome;
                 if antes.nome != f.nome {
                     definir(t, "nome", Some(f.nome.as_str().into()));
-                    mudancas.push(format!("Faceta {rotulo}: nome → \"{}\"", f.nome));
+                    mudancas.push(format!("Detalhe {rotulo}: nome → \"{}\"", f.nome));
                 }
                 if antes.descricao != f.descricao {
                     definir(t, "descricao", texto_opcional(&f.descricao));
-                    mudancas.push(format!("Faceta {rotulo}: descrição alterada"));
+                    mudancas.push(format!("Detalhe {rotulo}: descrição alterada"));
                 }
                 if antes.valores != f.valores {
                     let lista = (!f.valores.is_empty()).then(|| lista_formatada(&f.valores));
                     definir(t, "valores", lista);
                     mudancas.push(format!(
-                        "Faceta {rotulo}: {}",
+                        "Detalhe {rotulo}: {}",
                         descrever_valores(&antes.valores, &f.valores)
                     ));
                 }
                 if antes.multipla != f.multipla {
                     definir(t, "multipla", f.multipla.then(|| true.into()));
                     mudancas.push(format!(
-                        "Faceta {rotulo}: {}",
+                        "Detalhe {rotulo}: {}",
                         if f.multipla { "aceita vários valores" } else { "aceita um só valor" }
                     ));
                 }
                 if antes.novos_valores != f.novos_valores {
                     definir(t, "novos_valores", f.novos_valores.then(|| true.into()));
                     mudancas.push(format!(
-                        "Faceta {rotulo}: {}",
+                        "Detalhe {rotulo}: {}",
                         if f.novos_valores {
                             "aceita valores fora da lista"
                         } else {
@@ -271,7 +271,7 @@ pub fn aplicar(texto: &str, novo: &CadastroEditado) -> Result<(String, Vec<Strin
                 if antes.manter_ordem != f.manter_ordem {
                     definir(t, "manter_ordem", f.manter_ordem.then(|| true.into()));
                     mudancas.push(format!(
-                        "Faceta {rotulo}: {}",
+                        "Detalhe {rotulo}: {}",
                         if f.manter_ordem {
                             "valores na ordem da lista"
                         } else {
@@ -288,14 +288,14 @@ pub fn aplicar(texto: &str, novo: &CadastroEditado) -> Result<(String, Vec<Strin
     for antes in &tipos_antes {
         if !novo.tipos.iter().any(|t| t.codigo == antes.codigo) {
             remover_tabela(&mut doc, "tipo_documento", &antes.codigo);
-            mudancas.push(format!("Tipo de documento excluído: {} ({})", antes.codigo, antes.nome));
+            mudancas.push(format!("Tipo de arquivo excluído: {} ({})", antes.codigo, antes.nome));
         }
     }
     for t in &novo.tipos {
         match tipos_antes.iter().find(|a| a.codigo == t.codigo) {
             None => {
                 adicionar_tabela(&mut doc, "tipo_documento", tabela_tipo(t));
-                mudancas.push(format!("Tipo de documento novo: {} ({})", t.codigo, t.nome));
+                mudancas.push(format!("Tipo de arquivo novo: {} ({})", t.codigo, t.nome));
             }
             Some(antes) if antes != t => {
                 let tabela = tabela_mut(&mut doc, "tipo_documento", &t.codigo)?;
@@ -402,25 +402,25 @@ fn conferir_facetas(facetas: &[FacetaCadastro], erros: &mut Vec<String>) {
             && f.codigo.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
         if !codigo_ok {
             erros.push(format!(
-                "Código de faceta inválido \"{}\": use letras minúsculas sem acento, números e _",
+                "Código de detalhe inválido \"{}\": use letras minúsculas sem acento, números e _",
                 f.codigo
             ));
         }
         if vistos.contains(&f.codigo.as_str()) {
-            erros.push(format!("Faceta repetida: {}", f.codigo));
+            erros.push(format!("Detalhe repetido: {}", f.codigo));
         }
         vistos.push(&f.codigo);
         if f.nome.trim().is_empty() {
-            erros.push(format!("A faceta {} está sem nome", f.codigo));
+            erros.push(format!("O detalhe {} está sem nome", f.codigo));
         }
         let mut valores: Vec<String> = Vec::new();
         for v in &f.valores {
             if v.trim().is_empty() {
-                erros.push(format!("Faceta {}: há um valor em branco", f.nome));
+                erros.push(format!("Detalhe {}: há um valor em branco", f.nome));
             } else if v.trim() != v {
-                erros.push(format!("Faceta {}: o valor \"{v}\" tem espaços nas pontas", f.nome));
+                erros.push(format!("Detalhe {}: o valor \"{v}\" tem espaços nas pontas", f.nome));
             } else if valores.contains(&normalizar(v)) {
-                erros.push(format!("Faceta {}: valor repetido \"{v}\"", f.nome));
+                erros.push(format!("Detalhe {}: valor repetido \"{v}\"", f.nome));
             }
             valores.push(normalizar(v));
         }
@@ -441,7 +441,7 @@ fn conferir_tipos(tipos: &[TipoCadastro], erros: &mut Vec<String>) {
             ));
         }
         if vistos.contains(&t.codigo.as_str()) {
-            erros.push(format!("Tipo de documento repetido: {}", t.codigo));
+            erros.push(format!("Tipo de arquivo repetido: {}", t.codigo));
         }
         vistos.push(&t.codigo);
         if t.nome.trim().is_empty() {
@@ -776,7 +776,7 @@ mod testes {
         assert!(!f.manter_ordem);
         f.manter_ordem = true;
         let (novo, mudancas) = aplicar(texto, &e).unwrap();
-        assert_eq!(mudancas, ["Faceta Situação: valores na ordem da lista"]);
+        assert_eq!(mudancas, ["Detalhe Situação: valores na ordem da lista"]);
         let c = EsquemaCompilado::de_texto(&novo).unwrap();
         assert!(c.esquema.facetas.iter().find(|f| f.codigo == "situacao").unwrap().manter_ordem);
         // Desmarcar tira a chave do arquivo.
@@ -869,7 +869,7 @@ mod testes {
         let (novo, _) = aplicar(texto, &e).unwrap();
         assert!(novo.contains(r"  pasta = '30_DP_FOLHA\{AAAA}'"));
         let parcel = ler(texto).unwrap().2.into_iter().find(|t| t.codigo.starts_with("PARCEL")).unwrap();
-        assert!(parcel.destinos.iter().any(|d| d.condicao.contains("Tipo do arquivo = GUIA")));
+        assert!(parcel.destinos.iter().any(|d| d.condicao.contains("Documento = GUIA")));
     }
 
     #[test]

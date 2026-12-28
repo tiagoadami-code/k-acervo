@@ -1,7 +1,7 @@
-# Esquema do acervo Biblioteca técnica — K-Acervo
+# Esquema do gabinete Biblioteca técnica — K-Acervo
 #
 # Este arquivo fica na pasta raiz da biblioteca e pode ser editado à mão.
-# Linhas começadas por # são comentários. A Biblioteca não tem dossiês: cada tipo de
+# Linhas começadas por # são comentários. A Biblioteca não tem gavetas: cada tipo de
 # material tem sua pasta, logo abaixo da pasta raiz.
 # ATENÇÃO: os nomes das pastas abaixo são sugestões; ajuste-os aos nomes reais.
 
@@ -14,7 +14,7 @@ descricao = "Normas, livros, manuais, cartilhas, estudos, apresentações e not�
 [modelo_pastas]
 pastas = ["Normas", "Ebooks e livros", "Manuais e guias", "Cartilhas", "Estudos e artigos", "Apresentações", "Notícias"]
 
-# ============================== Facetas ==============================
+# ============================== Detalhes (facetas) ==============================
 
 [[faceta]]
 codigo = "tema"

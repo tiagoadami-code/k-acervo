@@ -54,6 +54,9 @@ const LEITURAS: Record<string, string> = {
   pendente: "Na fila para ler",
   nao_lido: "Formato não lido",
 };
+/** "1 gaveta", "12 gavetas". */
+const contar = (n: number, um: string, varios: string) => `${n.toLocaleString("pt-BR")} ${n === 1 ? um : varios}`;
+
 const ICONES_LEITURA: Record<string, NomeIcone> = {
   lido: "documento",
   sem_texto: "imagem",
@@ -63,10 +66,11 @@ const ICONES_LEITURA: Record<string, NomeIcone> = {
   nao_lido: "arquivo",
 };
 
-// v2: a pré-visualização (4ª área) ocupa o resto; as larguras guardadas são das áreas 1, 2 e 3.
-const CHAVE_LARGURAS = "kacervo.navegacao.larguras.v2";
+// v3: a pré-visualização (4ª área) ocupa o resto; as larguras guardadas são das áreas 1, 2 e 3.
+// (v3 = larguras para as fontes do Stitch, mais largas: as guardadas antes são descartadas uma vez.)
+const CHAVE_LARGURAS = "kacervo.navegacao.larguras.v3";
 const CHAVE_ABA = "kacervo.navegacao.aba";
-const LARGURAS_PADRAO = [200, 200, 280, 0];
+const LARGURAS_PADRAO = [225, 215, 290, 0];
 const MINIMO = 120;
 /** Menor largura das áreas 1, 2 e 3 quando a janela fica estreita. */
 const MINIMOS = [120, 120, 180, 0];
@@ -380,7 +384,7 @@ export default function Navegacao({
     window.addEventListener("mouseup", soltar);
   }
 
-  // Lista de dossiês (com "Todo o acervo" no início de cada pasta vigiada).
+  // Lista de dossiês (com "Todo o gabinete" no início de cada pasta vigiada).
   type ItemDossie = { raiz: Raiz; entrada: Entrada | null; grupo: string | null };
   const itensDossie: ItemDossie[] = useMemo(() => {
     const itens: ItemDossie[] = [];
@@ -404,7 +408,7 @@ export default function Navegacao({
     if (!dossie) return [];
     const nomeDossie = dossie.caminho.slice(pai(dossie.caminho).length + 1) || dossie.caminho;
     const raizItem: Entrada = {
-      nome: dossie.caminho === dossie.raiz ? "Todo o acervo" : nomeDossie,
+      nome: dossie.caminho === dossie.raiz ? "Todo o gabinete" : nomeDossie,
       caminho: dossie.caminho,
       documentos: 0,
       tem_subpastas: true,
@@ -553,7 +557,8 @@ export default function Navegacao({
         {/* 1. Dossiês */}
         <div className="nav-area">
           <div className="nav-cabeca">
-            <h3>{raizes.length === 1 && raizes[0].nome_dossie ? `${raizes[0].nome_dossie}s` : "Dossiês"}</h3>
+            <h3>{raizes.length === 1 && raizes[0].nome_dossie ? `${raizes[0].nome_dossie}s` : "Gavetas"}</h3>
+            <span className="contagem">{contar(itensDossie.filter((x) => x.entrada).length, "gaveta", "gavetas")}</span>
           </div>
           <input
             className="nav-filtro"
@@ -570,7 +575,7 @@ export default function Navegacao({
                 onClick={() => escolherVisao(v.id)}
                 title={descrever(v.filtros, rotuloFaceta, nomeAcervo).join(" · ")}
               >
-                <Icone nome="visao" className="icone" />
+                <Icone nome="visao" className="icone" cheio={visaoSel === v.id} />
                 <span className="nome">{v.nome}</span>
                 <span className="qtd">{v.total}</span>
               </div>
@@ -591,8 +596,12 @@ export default function Navegacao({
                     onClick={() => escolherDossie(x.raiz.pasta, caminho)}
                     title={caminho}
                   >
-                    {!x.entrada && <Icone nome="acervo" className="icone" />}
-                    <span className="nome">{x.entrada ? x.entrada.nome : "Todo o acervo"}</span>
+                    {x.entrada ? (
+                      <Icone nome={escolhido ? "pastaAberta" : "pasta"} className="icone pasta-icone" cheio={escolhido} />
+                    ) : (
+                      <Icone nome="acervo" className="icone" cheio={escolhido} />
+                    )}
+                    <span className="nome">{x.entrada ? x.entrada.nome : "Todo o gabinete"}</span>
                     <span className="qtd">{x.entrada ? x.entrada.documentos : x.raiz.documentos}</span>
                   </div>
                 </div>
@@ -606,7 +615,20 @@ export default function Navegacao({
         <div className="nav-area">
           <div className="nav-cabeca">
             <h3>{visao ? "Visão" : "Pastas"}</h3>
+            {dossie && !visao && (
+              <span className="contagem">{contar(itensPasta.length - 1, "pasta", "pastas")}</span>
+            )}
           </div>
+          {dossie && !visao && (
+            <div className="nav-ativa" title={dossie.caminho}>
+              <small>{dossie.caminho === dossie.raiz ? "Gabinete" : "Gaveta ativa"}</small>
+              <strong>
+                {dossie.caminho === dossie.raiz
+                  ? nomeAcervo(dossie.raiz)
+                  : dossie.caminho.slice(pai(dossie.caminho).length + 1) || dossie.caminho}
+              </strong>
+            </div>
+          )}
           <input
             className="nav-filtro"
             placeholder="Filtrar pastas abertas…"
@@ -665,7 +687,7 @@ export default function Navegacao({
                 </div>
               </div>
             )}
-            {!dossie && !visao && <p className="vazio">Escolha um dossiê.</p>}
+            {!dossie && !visao && <p className="vazio">Escolha uma gaveta.</p>}
             {itensPasta.map(({ entrada: e, nivel }) => {
               const aberto = nivel === 0 || abertos.has(e.caminho);
               return (
@@ -688,7 +710,11 @@ export default function Navegacao({
                       <Icone nome={aberto ? "setaBaixo" : "setaDireita"} tamanho={12} />
                     )}
                   </span>
-                  <Icone nome={aberto && e.tem_subpastas ? "pastaAberta" : "pasta"} className="icone pasta-icone" />
+                  <Icone
+                    nome={aberto && e.tem_subpastas ? "pastaAberta" : "pasta"}
+                    className="icone pasta-icone"
+                    cheio={pasta === e.caminho}
+                  />
                   <span className="nome">{e.nome}</span>
                   {nivel > 0 && <span className="qtd">{e.documentos || ""}</span>}
                 </div>
@@ -702,7 +728,7 @@ export default function Navegacao({
         <div className="nav-area">
           <div className="nav-cabeca">
             <h3>Arquivos</h3>
-            {(pasta || visao) && <span className="contagem">{arquivosVisiveis.length}</span>}
+            {(pasta || visao) && <span className="contagem">{contar(arquivosVisiveis.length, "item", "itens")}</span>}
           </div>
           <input
             className="nav-filtro"
@@ -737,6 +763,7 @@ export default function Navegacao({
                   nome={ICONES_LEITURA[a.leitura] ?? "arquivo"}
                   titulo={LEITURAS[a.leitura]}
                   className={`icone leitura-${a.leitura}`}
+                  cheio={arquivoSel === a.id}
                 />
                 <span className="nome">
                   {a.nome}
@@ -851,7 +878,7 @@ export default function Navegacao({
       <div className="nav-rodape" title={foco ?? ""}>
         {foco && <Icone nome="pasta" className="icone" />}
         <span className="nav-caminho">
-          {foco ?? "Escolha um dossiê, uma pasta e um arquivo. Teclado: ↑ ↓ escolhem, → avança, ← volta, Enter abre."}
+          {foco ?? "Escolha uma gaveta, uma pasta e um arquivo. Teclado: ↑ ↓ escolhem, → avança, ← volta, Enter abre."}
         </span>
         {foco && pasta && (
           <button className="discreto pequeno" onClick={() => invoke("abrir_pasta", { pasta }).catch((e) => onErro(String(e)))}>

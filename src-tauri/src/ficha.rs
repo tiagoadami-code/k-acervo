@@ -97,7 +97,7 @@ pub fn montar(conn: &Connection, id: i64, esquema: &EsquemaCompilado) -> Result<
     }
     facetas.push(FacetaFicha {
         codigo: FACETA_TIPO.into(),
-        nome: "Tipo de documento".into(),
+        nome: "Tipo de arquivo".into(),
         tipo: FACETA_TIPO.into(),
         multipla: false,
         aceita_novos: false,
@@ -193,26 +193,26 @@ pub fn validar(esquema: &EsquemaCompilado, faceta: &str, valores: &[String]) -> 
         }
     };
     if faceta == FACETA_DOSSIE {
-        return Err("O dossiê vem da pasta do documento e não se edita na ficha.".into());
+        return Err("A gaveta vem da pasta do documento e não se edita na ficha.".into());
     }
     if faceta == FACETA_TIPO {
         if valores.len() > 1 {
-            return Err("O documento tem um só tipo de documento.".into());
+            return Err("O documento tem um só tipo de arquivo.".into());
         }
         let t = e
             .tipos
             .iter()
             .find(|t| normalizar(&t.codigo) == normalizar(&valores[0]))
-            .ok_or_else(|| format!("Tipo de documento desconhecido: {}", valores[0]))?;
+            .ok_or_else(|| format!("Tipo de arquivo desconhecido: {}", valores[0]))?;
         return Ok(vec![t.codigo.clone()]);
     }
     let f = e
         .facetas
         .iter()
         .find(|f| f.codigo == faceta)
-        .ok_or_else(|| format!("Faceta desconhecida: {faceta}"))?;
+        .ok_or_else(|| format!("Detalhe desconhecido: {faceta}"))?;
     if valores.len() > 1 && !f.multipla {
-        return Err(format!("A faceta {} aceita um só valor.", f.nome));
+        return Err(format!("O detalhe {} aceita um só valor.", f.nome));
     }
     for v in valores {
         match f.tipo {
@@ -254,7 +254,7 @@ pub fn salvar(
     alteracoes: &[Alteracao],
 ) -> Result<(), String> {
     let EstadoEsquema::Carregado(esquema) = estado else {
-        return Err("O acervo não tem esquema válido: a ficha não pode ser editada.".into());
+        return Err("O gabinete não tem esquema válido: a ficha não pode ser editada.".into());
     };
     // Valida tudo antes de gravar qualquer coisa.
     let mut validas: Vec<(&str, Option<Vec<String>>)> = Vec::new();

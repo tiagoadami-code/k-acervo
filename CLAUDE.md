@@ -33,22 +33,33 @@ O K-Acervo é um aplicativo para Windows que cataloga, classifica, renomeia e en
 
 Na interface: nomes completos. No código e nas configurações: sem acento e em minúsculas (`acervo`, `esquema`, `dossie`, `pasta`, `documento`, `ficha`, `faceta`, `tipo_documento`, `modelo_pastas`, `regra_nome`, `caixa_entrada`, `visao`, `vinculo`, `painel`, `catalogo`).
 
+**Troca de nomes (28/12/2026):** na interface e nas mensagens, quatro termos mudaram. Os nomes internos (código, catálogo e chaves dos arquivos `k-acervo.esquema.toml`) continuam os antigos, para não quebrar os esquemas que já estão nas pastas. No restante deste arquivo, os termos antigos valem como sinônimos dos novos.
+
+| Na interface (novo) | Antes | Nome interno (não muda) |
+| --- | --- | --- |
+| Gabinete | Acervo | `acervo` |
+| Gaveta | Dossiê | `dossie` |
+| Detalhe | Faceta | `faceta` |
+| Tipo de arquivo | Tipo de documento | `tipo_documento` |
+
+Atenção ao gênero: "a gaveta" (antes "o dossiê") e "o detalhe" (antes "a faceta").
+
 | Termo | Definição |
 | --- | --- |
-| Acervo | Coleção de documentos de um mesmo domínio, com esquema próprio (ex.: Clientes PJ, Biblioteca, Cursos) |
-| Esquema | Conjunto de regras do acervo: facetas, tipos de documento, modelo de pastas e regras de nome |
-| Dossiê | Agrupamento de documentos de um mesmo sujeito (cliente, processo, projeto, curso). É opcional no acervo. |
-| Pasta | Divisão física de armazenamento, dentro do acervo ou do dossiê |
+| Gabinete | Coleção de documentos de um mesmo domínio, com esquema próprio (ex.: Clientes PJ, Biblioteca, Cursos) |
+| Esquema | Conjunto de regras do gabinete: detalhes, tipos de arquivo, modelo de pastas e regras de nome |
+| Gaveta | Agrupamento de documentos de um mesmo sujeito (cliente, processo, projeto, curso). É opcional no gabinete. |
+| Pasta | Divisão física de armazenamento, dentro do gabinete ou da gaveta |
 | Documento | Arquivo catalogado (hash + caminho + ficha) |
-| Ficha | Metadados do documento (os valores das facetas) |
-| Faceta | Dimensão de classificação (tipo, tema, situação, órgão etc.) |
-| Tipo de documento | Modelo com facetas obrigatórias, regras de reconhecimento, pasta de destino, regra de nome e validade |
-| Modelo de pastas | Parte do esquema: a estrutura padrão criada automaticamente para cada novo dossiê |
+| Ficha | Metadados do documento (os valores dos detalhes) |
+| Detalhe | Dimensão de classificação (tipo, tema, situação, órgão etc.) |
+| Tipo de arquivo | Modelo com detalhes obrigatórios, regras de reconhecimento, pasta de destino, regra de nome e validade |
+| Modelo de pastas | Parte do esquema: a estrutura padrão criada automaticamente para cada nova gaveta |
 | Regra de nome | Parte do esquema: o padrão que gera o nome do arquivo a partir da ficha |
 | Caixa de entrada | Local onde chegam arquivos ainda não catalogados |
 | Visão | Busca salva que funciona como pasta virtual |
 | Vínculo | Relação entre documentos (revoga, regulamenta, anexa etc.) |
-| Painel | Relatório consolidado de cobertura e situação por acervo |
+| Painel | Relatório consolidado de cobertura e situação por gabinete |
 | Catálogo | Banco de dados (SQLite) que armazena a estrutura e os metadados |
 
 ## 3. Arquitetura técnica
@@ -125,7 +136,7 @@ Resumo da norma:
 - Árvore do dossiê: `00_PERMANENTE\01_CADASTRO…05_ALVARAS-LICENCAS`, `10_CONTABIL\AAAA`, `20_FISCAL\AAAA\AAAA-MM`, `30_DP_FOLHA\AAAA\AAAA-MM` e `Colaboradores\NOME - CPF final`, `40_BANCOS\BANCO - CONTA\AAAA`, `60_FISCO_CERTIDOES`, `80_ATENDIMENTO`, `_LEGADO` (intocado).
 - Regra de nome: `AAAA-MM_CODIGO_DOCUMENTO_TIPO[_DETALHE][_vN].ext` (anuais: `AAAA_CODIGO_…`). Ex.: `2026-11_0123_DAS_GUIA.pdf`, `2026_0123_ECD_RECIBO.pdf`. Certificado A1: `0123_CERTIFICADO-A1_VAL-AAAA-MM.pfx`.
 - DOCUMENTO (o **tipo de documento** do K-Acervo) é uma lista fechada, e cada código tem um destino. Os parcelamentos dependem do TIPO: GUIA vai para 20_FISCAL; os demais, para 60_FISCO_CERTIDOES.
-- TIPO (faceta **Tipo do arquivo**): RECEB, TRAB, APUR, GUIA, DECL, RECIBO.
+- TIPO (detalhe **Documento**, código `tipo_arquivo`; antes "Tipo do arquivo"): RECEB, TRAB, APUR, GUIA, DECL, RECIBO. A parte `_DETALHE` do nome é o detalhe **Anotações** (código `detalhe`).
 - Exceções à regra de nome: `_LEGADO`, XML de nota fiscal (subpastas `NFE`, `NFSE-EMITIDA`, `NFSE-TOMADA`), dossiês `##`.
 
 ### Esquema Biblioteca técnica
@@ -253,8 +264,13 @@ Cada fase só começa quando a anterior está em uso real. **Comece pela Fase 1 
 | Tema | Decisão | Motivo |
 | --- | --- | --- |
 | Visual da interface (começando pela Navegar) | Fundo cinza suave, azul-petróleo como destaque, Segoe UI, ícones próprios de traço único (`src/Icones.tsx`, sem emojis). Cores e medidas como variáveis no início de `App.css` (`--fundo`, `--destaque` etc.). Topo branco e baixo, com a busca no centro e Ctrl + K visível. Na Navegar: listas compactas, o escolhido com fundo azul-petróleo claro e barra à esquerda (cheio na área em que está o teclado), a área ativa com borda em destaque, a pré-visualização ocupando o resto da largura e "No padrão" como ✓ verde (as outras situações por extenso). Validado em 1280 × 800 e na janela mínima de 900 × 600 | Aprovado pelo dono a partir de capturas de antes e depois; a mesma direção vale para a Busca, a Ficha e as Pastas vigiadas nas próximas etapas |
+| Paleta e fontes do projeto no Stitch ("K-Acervo Modern UI Redesign") | Substituem o azul-petróleo e a Segoe UI da linha acima: vinho `#760009` como destaque, fundo `#faf9f6`, bordas `#e3e2e0`, escolhido com fundo `#ffedea`, ícone vinho "cheio" e, na área em que está o teclado, contorno vinho (sem a barra à esquerda); Plus Jakarta Sans no texto, Source Serif 4 nos títulos e Source Code Pro em caminhos e códigos. As fontes vão dentro do app (pacotes `@fontsource`, licença OFL), sem busca na internet. O restante do layout do Stitch vira tarefas em `TAREFAS-VISUAL.md`; o nome e o logotipo "FileCenter" e as funções de fases futuras não são copiados | Escolha do dono: seguir o design feito no Stitch |
+| Troca de nomes na interface | Acervo → Gabinete, Dossiê → Gaveta, Faceta → Detalhe, Tipo de documento → Tipo de arquivo (ver o Glossário). Nomes internos, catálogo e chaves dos esquemas não mudam | Pedido do dono, alinhado ao vocabulário do projeto no Stitch |
 
 ## 9. Em aberto (não decidir sozinho; perguntar ao dono)
+
+- Trocar também os nomes internos (`acervo`, `dossie`, `faceta`, `tipo_documento`) no código, no catálogo e nas chaves dos esquemas, para ficarem iguais aos nomes da interface. Rever antes do uso real nas pastas do OneDrive/Google Drive (enquanto são só pastas de teste, a troca é barata).
+- Revisão, pelo dono, da lista padrão de detalhes de cada esquema (modelos em `src-tauri/esquemas`).
 
 - Validade de alerta de cada tipo de documento do esquema Clientes PJ (ex.: cartão CNPJ).
 - Padrão de nome do acervo Clientes PF / IRPF.

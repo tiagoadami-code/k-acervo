@@ -59,7 +59,7 @@ export function completar(f: Partial<Filtros> | null | undefined): Filtros {
   return { ...FILTROS_VAZIOS, ...(f ?? {}), facetas: { ...(f?.facetas ?? {}) } };
 }
 
-/** Descrição curta, em partes: "texto: das", "Tipo de documento: DAS"... */
+/** Descrição curta, em partes: "texto: das", "Tipo de arquivo: DAS"... */
 export function descrever(
   f: Filtros,
   rotuloFaceta: (f: string) => string,
@@ -67,7 +67,7 @@ export function descrever(
 ): string[] {
   const partes: string[] = [];
   if (f.texto.trim()) partes.push(`Texto: “${f.texto.trim()}”`);
-  if (f.pasta) partes.push(`Acervo: ${nomeAcervo(f.pasta)}`);
+  if (f.pasta) partes.push(`Gabinete: ${nomeAcervo(f.pasta)}`);
   if (f.situacao) partes.push(`Situação: ${SITUACOES[f.situacao]?.nome ?? f.situacao}`);
   if (f.formato) partes.push(`Formato: ${f.formato.toUpperCase()}`);
   if (f.leitura) partes.push(`Conteúdo: ${LEITURAS_CURTAS[f.leitura] ?? f.leitura}`);

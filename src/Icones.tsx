@@ -1,6 +1,7 @@
 /** Ícones do K-Acervo: traço único (1,6 px), 16 × 16, na cor do texto ao redor. */
 
-type Props = { tamanho?: number; titulo?: string; className?: string };
+/** cheio: o desenho ganha um preenchimento suave (usado no item escolhido). */
+type Props = { tamanho?: number; titulo?: string; className?: string; cheio?: boolean };
 
 const TRACOS = {
   pasta: "M2 4.5A1.5 1.5 0 0 1 3.5 3h3l1.5 1.5h4.5A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5z",
@@ -28,7 +29,20 @@ const TRACOS = {
 
 export type NomeIcone = keyof typeof TRACOS;
 
-export function Icone({ nome, tamanho = 16, titulo, className }: Props & { nome: NomeIcone }) {
+/** Contorno a preencher na versão "cheia" (só nos ícones de forma fechada). */
+const PREENCHIMENTOS: Partial<Record<NomeIcone, string>> = {
+  pasta: TRACOS.pasta,
+  pastaAberta: "M2 11.5 3.6 7.6A1 1 0 0 1 4.5 7h9.3a.7.7 0 0 1 .65.95L13 11.9a1.5 1.5 0 0 1-1.4 1.1H3.5A1.5 1.5 0 0 1 2 11.5z",
+  documento: "M4 2h5l3 3v8.5a.5.5 0 0 1-.5.5h-7a.5.5 0 0 1-.5-.5v-11A.5.5 0 0 1 4 2z",
+  arquivo: "M4 2h5l3 3v8.5a.5.5 0 0 1-.5.5h-7a.5.5 0 0 1-.5-.5v-11A.5.5 0 0 1 4 2z",
+  imagem: "M2.5 3h11a.5.5 0 0 1 .5.5v9a.5.5 0 0 1-.5.5h-11a.5.5 0 0 1-.5-.5v-9a.5.5 0 0 1 .5-.5z",
+  cadeado: "M4.5 7h7a.5.5 0 0 1 .5.5v5a.5.5 0 0 1-.5.5h-7a.5.5 0 0 1-.5-.5v-5a.5.5 0 0 1 .5-.5z",
+  visao: TRACOS.visao,
+  acervo: "M8 2 14 5 8 8 2 5z",
+};
+
+export function Icone({ nome, tamanho = 16, titulo, className, cheio }: Props & { nome: NomeIcone }) {
+  const fundo = cheio ? PREENCHIMENTOS[nome] : undefined;
   return (
     <svg
       className={`icone-svg ${className ?? ""}`}
@@ -45,6 +59,7 @@ export function Icone({ nome, tamanho = 16, titulo, className }: Props & { nome:
       aria-hidden={titulo ? undefined : true}
     >
       {titulo && <title>{titulo}</title>}
+      {fundo && <path d={fundo} fill="currentColor" fillOpacity={0.22} stroke="none" />}
       <path d={TRACOS[nome]} />
     </svg>
   );
