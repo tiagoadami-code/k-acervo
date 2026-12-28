@@ -25,6 +25,8 @@ const TRACOS = {
   mais: "M8 3.5v9M3.5 8h9",
   menos: "M3.5 8h9",
   largura: "M2 8h12M4.5 5.5 2 8l2.5 2.5M11.5 5.5 14 8l-2.5 2.5",
+  nuvem: "M4.6 12.5h6.9a3 3 0 0 0 .3-5.98A4 4 0 0 0 4.1 7.2a2.65 2.65 0 0 0 .5 5.3z",
+  computador: "M2.5 3.5h11v7h-11zM6 13.5h4M8 10.5v3",
 } as const;
 
 export type NomeIcone = keyof typeof TRACOS;

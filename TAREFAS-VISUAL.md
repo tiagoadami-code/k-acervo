@@ -1,7 +1,7 @@
 # Tarefas: visual do K-Acervo conforme o projeto no Stitch
 
 Referência: projeto **K-Acervo Modern UI Redesign** no Stitch, telas "Gerenciador Principal" e "Configurações e Preferências" (28/12/2026).
-Já feito em 28/12/2026: troca de nomes na interface (Gabinete, Gaveta, Detalhe, Tipo de arquivo), paleta e fontes do Stitch em todas as telas, decisões D1 e D2 e tarefas T3, T4, T5 e T10 (marcadas com ✅).
+Já feito em 28/12/2026: troca de nomes na interface (Gabinete, Gaveta, Detalhe, Tipo de arquivo), paleta e fontes do Stitch em todas as telas, decisões D1 e D2 e tarefas T3, T4, T5, T6, T7, T9 e T10 (marcadas com ✅).
 
 Legenda de tamanho: **P** = pequena (até 1 hora), **M** = média (meio dia), **G** = grande (1 dia ou mais).
 
@@ -26,10 +26,10 @@ Legenda de tamanho: **P** = pequena (até 1 hora), **M** = média (meio dia), **
 | T3 ✅ | **Escolhido no estilo do Stitch**: fundo `#ffedea`, texto vinho-escuro e ícone vinho, sem o fundo cheio | A área em que está o teclado continua visível (borda em destaque) | P | — |
 | T4 ✅ | **Ícones**: pasta aberta na gaveta escolhida e pasta fechada nas outras; versão "cheia" do ícone no escolhido | Desenhos em `src/Icones.tsx`, sem fonte de ícones externa | P | — |
 | T5 ✅ | **Cabeçalhos das áreas**: título e contagem por extenso ("31 gavetas", "17 pastas", "12 itens"); acima da árvore, "Gaveta ativa" e o nome da gaveta | Contagens corretas com filtro rápido ativo | P | — |
-| T6 | **Arquivo em duas linhas**: nome e, embaixo, "248 KB · 2 págs · 15/12/2015" | Usa tamanho, páginas e data que o catálogo já tem; o selo de situação continua | M | — |
-| T7 | **Filtro "Somente PDF"** ao lado do filtro rápido dos arquivos | Liga e desliga; o teclado continua funcionando | P | — |
+| T6 ✅ | **Arquivo em duas linhas**: nome e, embaixo, "248 KB · 2 págs · 15/12/2015" | Usa tamanho, páginas e data que o catálogo já tem; o selo de situação continua | M | — |
+| T7 ✅ | **Filtro "Somente PDF"** ao lado do filtro rápido dos arquivos | Liga e desliga; o teclado continua funcionando | P | — |
 | T8 | **Barra da pré-visualização**: girar a página (só na tela, o arquivo não muda), zoom com a porcentagem entre − e + ("100%"), "Página 1 / N" | PageUp e PageDown continuam funcionando | M | — |
-| T9 | **Rodapé**: ícone, caminho completo em Source Code Pro, tamanho do arquivo e, à direita, "Só na nuvem" ou "No computador" | O app já sabe se o arquivo está só na nuvem | P | — |
+| T9 ✅ | **Rodapé**: ícone, caminho completo em Source Code Pro, tamanho do arquivo e, à direita, "Só na nuvem" ou "No computador" | O app já sabe se o arquivo está só na nuvem | P | — |
 | T10 ✅ | **Larguras ajustadas às fontes novas** (a Plus Jakarta Sans é mais larga que a Segoe UI) | Conferido em 1280 × 800 e em 900 × 600 | P | — |
 | T11 | **Três colunas do Stitch**: pastas em cima e arquivos embaixo, com divisória horizontal ajustável | Teclado: → avança e ← volta, como hoje | G | D3 |
 | T12 | **Trilho de telas** à esquerda: Navegar, Busca e Pastas vigiadas (e Configurações, se D5 for "criar") | Ctrl + K continua abrindo a busca | M | D4 |

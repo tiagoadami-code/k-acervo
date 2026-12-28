@@ -6,7 +6,7 @@
 use crate::catalogo::{self, DocumentoListado};
 use crate::conteudo;
 use crate::esquema::{EsquemaCompilado, normalizar};
-use crate::varredura::{deve_ignorar, prefixo_da_pasta};
+use crate::varredura::{deve_ignorar, prefixo_da_pasta, somente_na_nuvem};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 use std::collections::HashMap;
@@ -48,6 +48,14 @@ pub struct Arquivo {
     pub paginas: Option<i64>,
     /// Numa visão: a página em que as palavras foram achadas no conteúdo.
     pub pagina: Option<i64>,
+    /// O arquivo está só na nuvem (OneDrive/Google Drive, sem cópia no computador)?
+    /// Só lê os atributos do arquivo: nada é baixado.
+    pub na_nuvem: bool,
+}
+
+fn esta_na_nuvem(caminho: &str) -> bool {
+    let p = Path::new(caminho);
+    std::fs::symlink_metadata(p).map(|m| somente_na_nuvem(p, &m)).unwrap_or(false)
 }
 
 /// Documentos presentes dentro da pasta, contados por pasta filha (pelo nome);
@@ -174,6 +182,7 @@ pub fn arquivos(conn: &Connection, pasta: &Path) -> rusqlite::Result<Vec<Arquivo
         .into_iter()
         .zip(diretos)
         .map(|(documento, (_, nome, modificado, leitura, paginas))| Arquivo {
+            na_nuvem: esta_na_nuvem(&documento.caminho),
             documento,
             nome,
             modificado_em: modificado / 1_000_000,
@@ -209,7 +218,8 @@ pub fn arquivos_por_id(conn: &Connection, itens: &[(i64, Option<i64>)]) -> rusql
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
-        lista.push(Arquivo { documento, nome, modificado_em: modificado / 1_000_000, leitura, paginas, pagina });
+        let na_nuvem = esta_na_nuvem(&documento.caminho);
+        lista.push(Arquivo { documento, nome, modificado_em: modificado / 1_000_000, leitura, paginas, pagina, na_nuvem });
     }
     Ok(lista)
 }
@@ -277,6 +287,14 @@ mod testes {
         assert_eq!(a[0].leitura, "pendente");
         assert!(a[0].documento.ficha.iter().any(|v| v.faceta == "tipo_documento" && v.valor == "DAS"));
         assert_eq!(arquivos(&conn, &cli.join("20_FISCAL")).unwrap().len(), 1);
+        assert!(a.iter().all(|x| !x.na_nuvem));
+
+        // Arquivo que ficou só na nuvem: a lista avisa (pelos atributos, sem baixar nada).
+        varredura::nuvem_de_teste::marcar(&mes.join("b.pdf"));
+        let a = arquivos(&conn, &mes).unwrap();
+        let nuvem: Vec<(&str, bool)> = a.iter().map(|x| (x.nome.as_str(), x.na_nuvem)).collect();
+        assert_eq!(nuvem, vec![("2026-11_0123_DAS_GUIA.pdf", false), ("b.pdf", true)]);
+        varredura::nuvem_de_teste::desmarcar(&mes.join("b.pdf"));
 
         let vigiadas = vec![raiz_pj.to_string_lossy().into_owned()];
 

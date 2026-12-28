@@ -34,6 +34,8 @@ type Arquivo = {
   paginas: number | null;
   /** Numa visão: a página em que as palavras foram achadas. */
   pagina: number | null;
+  /** Só na nuvem (sem cópia no computador). */
+  na_nuvem: boolean;
 };
 type Rotulos = { acervo: string; facetas: Record<string, string>; tipos: Record<string, string> };
 
@@ -56,6 +58,23 @@ const LEITURAS: Record<string, string> = {
 };
 /** "1 gaveta", "12 gavetas". */
 const contar = (n: number, um: string, varios: string) => `${n.toLocaleString("pt-BR")} ${n === 1 ? um : varios}`;
+
+/** Tamanho do arquivo: "850 B", "248 KB", "1,2 MB". */
+function tamanhoLegivel(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / (1024 * 1024)).toLocaleString("pt-BR", { maximumFractionDigits: 1 })} MB`;
+}
+
+/** Segunda linha do arquivo: "248 KB · 2 págs · 15/12/2015". */
+function resumoArquivo(a: Arquivo): string {
+  const partes = [tamanhoLegivel(a.tamanho)];
+  if (a.paginas) partes.push(a.paginas === 1 ? "1 pág" : `${a.paginas} págs`);
+  if (a.modificado_em > 0) partes.push(new Date(a.modificado_em).toLocaleDateString("pt-BR"));
+  return partes.join(" · ");
+}
+
+const CHAVE_SOMENTE_PDF = "kacervo.navegacao.somente_pdf";
 
 const ICONES_LEITURA: Record<string, NomeIcone> = {
   lido: "documento",
@@ -144,6 +163,7 @@ export default function Navegacao({
   const [filtroDossie, setFiltroDossie] = useState("");
   const [filtroPasta, setFiltroPasta] = useState("");
   const [filtroArquivo, setFiltroArquivo] = useState("");
+  const [somentePdf, setSomentePdf] = useState(() => localStorage.getItem(CHAVE_SOMENTE_PDF) === "1");
   const [foco, setFoco] = useState<string | null>(null); // caminho mostrado no rodapé
   const [aba, setAba] = useState<"previa" | "detalhes">(() =>
     localStorage.getItem(CHAVE_ABA) === "detalhes" ? "detalhes" : "previa",
@@ -431,8 +451,8 @@ export default function Navegacao({
   }, [dossie, filhos, abertos, filtroPasta]);
 
   const arquivosVisiveis = useMemo(
-    () => arquivos.filter((a) => casa(a.nome, filtroArquivo)),
-    [arquivos, filtroArquivo],
+    () => arquivos.filter((a) => casa(a.nome, filtroArquivo) && (!somentePdf || /\.pdf$/i.test(a.nome))),
+    [arquivos, filtroArquivo, somentePdf],
   );
   const arquivo = arquivos.find((a) => a.id === arquivoSel) ?? null;
   const raizDe = (caminho: string) =>
@@ -729,6 +749,18 @@ export default function Navegacao({
           <div className="nav-cabeca">
             <h3>Arquivos</h3>
             {(pasta || visao) && <span className="contagem">{contar(arquivosVisiveis.length, "item", "itens")}</span>}
+            <button
+              className={`chip ${somentePdf ? "ligado" : ""}`}
+              aria-pressed={somentePdf}
+              title="Mostrar só os arquivos PDF"
+              onClick={() => {
+                setSomentePdf(!somentePdf);
+                localStorage.setItem(CHAVE_SOMENTE_PDF, somentePdf ? "0" : "1");
+              }}
+            >
+              {somentePdf && <Icone nome="certo" tamanho={12} />}
+              <span className="rotulo-longo">Somente </span>PDF
+            </button>
           </div>
           <input
             className="nav-filtro"
@@ -744,17 +776,17 @@ export default function Navegacao({
               </p>
             )}
             {visao && arquivosVisiveis.length === 0 && (
-              <p className="vazio">{arquivos.length ? "Nenhum arquivo com esse nome." : "A visão não encontra nenhum documento agora."}</p>
+              <p className="vazio">{arquivos.length ? "Nenhum arquivo com esse filtro." : "A visão não encontra nenhum documento agora."}</p>
             )}
             {pasta && arquivosVisiveis.length === 0 && (
               <p className="vazio">
-                {arquivos.length ? "Nenhum arquivo com esse nome." : "Nenhum documento direto nesta pasta."}
+                {arquivos.length ? "Nenhum arquivo com esse filtro." : "Nenhum documento direto nesta pasta."}
               </p>
             )}
             {arquivosVisiveis.map((a) => (
               <div
                 key={a.id}
-                className={`nav-item arquivo ${arquivoSel === a.id ? "escolhido" : ""} ${visao ? "com-local" : ""}`}
+                className={`nav-item arquivo duas-linhas ${arquivoSel === a.id ? "escolhido" : ""}`}
                 onClick={() => (setArquivoSel(a.id), setPaginaInicial(a.pagina ?? null), setFoco(a.caminho))}
                 onDoubleClick={() => executar("abrir_documento", a.id)}
                 title={a.caminho}
@@ -766,8 +798,10 @@ export default function Navegacao({
                   cheio={arquivoSel === a.id}
                 />
                 <span className="nome">
-                  {a.nome}
-                  {visao && <small className="local">{localDe(a.caminho)}</small>}
+                  <span className="nome-texto">{a.nome}</span>
+                  <small className="local">
+                    {visao ? `${localDe(a.caminho)} · ${resumoArquivo(a)}` : resumoArquivo(a)}
+                  </small>
                 </span>
                 {visao && a.pagina ? <span className="pagina-achada">p. {a.pagina}</span> : null}
                 {situacaoDe(a)}
@@ -880,6 +914,20 @@ export default function Navegacao({
         <span className="nav-caminho">
           {foco ?? "Escolha uma gaveta, uma pasta e um arquivo. Teclado: ↑ ↓ escolhem, → avança, ← volta, Enter abre."}
         </span>
+        {arquivo && foco === arquivo.caminho && (
+          <>
+            <span className="nav-rodape-info">{tamanhoLegivel(arquivo.tamanho)}</span>
+            {arquivo.na_nuvem ? (
+              <span className="nav-rodape-info nuvem" title="O arquivo não está no computador: é baixado só se você pedir">
+                <Icone nome="nuvem" tamanho={14} /> Só na nuvem
+              </span>
+            ) : (
+              <span className="nav-rodape-info local-ok">
+                <Icone nome="computador" tamanho={14} /> No computador
+              </span>
+            )}
+          </>
+        )}
         {foco && pasta && (
           <button className="discreto pequeno" onClick={() => invoke("abrir_pasta", { pasta }).catch((e) => onErro(String(e)))}>
             Abrir pasta no Explorador
