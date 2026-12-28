@@ -1,0 +1,51 @@
+/** Ícones do K-Acervo: traço único (1,6 px), 16 × 16, na cor do texto ao redor. */
+
+type Props = { tamanho?: number; titulo?: string; className?: string };
+
+const TRACOS = {
+  pasta: "M2 4.5A1.5 1.5 0 0 1 3.5 3h3l1.5 1.5h4.5A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5z",
+  pastaAberta:
+    "M2 11.5V4.5A1.5 1.5 0 0 1 3.5 3h3l1.5 1.5h4A1.5 1.5 0 0 1 13.5 6v1M2 11.5 3.6 7.6A1 1 0 0 1 4.5 7h9.3a.7.7 0 0 1 .65.95L13 11.9a1.5 1.5 0 0 1-1.4 1.1H3.5A1.5 1.5 0 0 1 2 11.5",
+  documento: "M4 2h5l3 3v8.5a.5.5 0 0 1-.5.5h-7a.5.5 0 0 1-.5-.5v-11A.5.5 0 0 1 4 2zM9 2v3h3M6 8h4M6 10.5h4",
+  arquivo: "M4 2h5l3 3v8.5a.5.5 0 0 1-.5.5h-7a.5.5 0 0 1-.5-.5v-11A.5.5 0 0 1 4 2zM9 2v3h3",
+  imagem: "M2.5 3h11a.5.5 0 0 1 .5.5v9a.5.5 0 0 1-.5.5h-11a.5.5 0 0 1-.5-.5v-9a.5.5 0 0 1 .5-.5zM2 11l3.5-3.5 3 3 2-2L14 12M10.5 6.2a.7.7 0 1 0 0-.01",
+  cadeado: "M4.5 7h7a.5.5 0 0 1 .5.5v5a.5.5 0 0 1-.5.5h-7a.5.5 0 0 1-.5-.5v-5a.5.5 0 0 1 .5-.5zM5.5 7V5a2.5 2.5 0 0 1 5 0v2",
+  alerta: "M8 2.5 14 13H2zM8 6.5v3M8 11.3v.01",
+  relogio: "M8 2a6 6 0 1 0 0 12A6 6 0 0 0 8 2zM8 4.8V8l2.2 1.4",
+  visao: "M2 3h12l-4.6 5.4V13l-2.8-1.4V8.4z",
+  acervo: "M8 2 14 5 8 8 2 5zM2 8l6 3 6-3M2 11l6 3 6-3",
+  setaDireita: "M6 3.5 10.5 8 6 12.5",
+  setaBaixo: "M3.5 6 8 10.5 12.5 6",
+  lupa: "M7 2.5a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9zM10.3 10.3 13.5 13.5",
+  abrir: "M9 2.5h4.5V7M13.5 2.5 7.5 8.5M12 9.5v3a1 1 0 0 1-1 1H3.5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h3",
+  etiqueta: "M2.5 2.5h5l6 6-5 5-6-6zM5.2 5.2v.01",
+  ir: "M3 8h9M8.5 4.5 12 8l-3.5 3.5",
+  certo: "M3 8.5 6.3 11.5 13 4.5",
+  mais: "M8 3.5v9M3.5 8h9",
+  menos: "M3.5 8h9",
+  largura: "M2 8h12M4.5 5.5 2 8l2.5 2.5M11.5 5.5 14 8l-2.5 2.5",
+} as const;
+
+export type NomeIcone = keyof typeof TRACOS;
+
+export function Icone({ nome, tamanho = 16, titulo, className }: Props & { nome: NomeIcone }) {
+  return (
+    <svg
+      className={`icone-svg ${className ?? ""}`}
+      width={tamanho}
+      height={tamanho}
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.6}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      role={titulo ? "img" : undefined}
+      aria-label={titulo}
+      aria-hidden={titulo ? undefined : true}
+    >
+      {titulo && <title>{titulo}</title>}
+      <path d={TRACOS[nome]} />
+    </svg>
+  );
+}

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { ask } from "@tauri-apps/plugin-dialog";
 import Previa from "./Previa";
+import { Icone, type NomeIcone } from "./Icones";
 import { descrever, type Visao, type VisaoComTotal } from "./visoes";
 
 type ValorFicha = { faceta: string; valor: string; origem: string };
@@ -53,33 +54,36 @@ const LEITURAS: Record<string, string> = {
   pendente: "Na fila para ler",
   nao_lido: "Formato não lido",
 };
-const ICONES_LEITURA: Record<string, string> = {
-  lido: "📄",
-  sem_texto: "🖼",
-  protegido: "🔒",
-  erro: "⚠",
-  pendente: "⏳",
-  nao_lido: "",
+const ICONES_LEITURA: Record<string, NomeIcone> = {
+  lido: "documento",
+  sem_texto: "imagem",
+  protegido: "cadeado",
+  erro: "alerta",
+  pendente: "relogio",
+  nao_lido: "arquivo",
 };
 
-const CHAVE_LARGURAS = "kacervo.navegacao.larguras";
+// v2: a pré-visualização (4ª área) ocupa o resto; as larguras guardadas são das áreas 1, 2 e 3.
+const CHAVE_LARGURAS = "kacervo.navegacao.larguras.v2";
 const CHAVE_ABA = "kacervo.navegacao.aba";
-const LARGURAS_PADRAO = [240, 260, 0, 480]; // a 3ª (arquivos) ocupa o resto
-const MINIMO = 160;
-/** Menor largura de cada área quando a janela fica estreita (a 3ª usa MINIMO_ARQUIVOS). */
-const MINIMOS = [120, 120, 0, 220];
-const MINIMO_ARQUIVOS = 180;
-const DIVISORIAS = 3 * 5;
+const LARGURAS_PADRAO = [200, 200, 280, 0];
+const MINIMO = 120;
+/** Menor largura das áreas 1, 2 e 3 quando a janela fica estreita. */
+const MINIMOS = [120, 120, 180, 0];
+/** A pré-visualização nunca fica mais estreita que isto (é a área que mais precisa de espaço). */
+const MINIMO_PREVIA = 300;
+const DIVISORIA = 6;
+const DIVISORIAS = 3 * DIVISORIA;
 
-/** Larguras que cabem na janela: se as guardadas não cabem, encolhe as áreas 1, 2 e 4
- *  na mesma proporção (sem passar dos mínimos), para nenhuma área ficar fora da tela. */
+/** Larguras que cabem na janela: se as guardadas não deixam espaço para a pré-visualização,
+ *  encolhe as áreas 1, 2 e 3 na mesma proporção (sem passar dos mínimos). */
 export function ajustarLarguras(l: number[], disponivel: number): number[] {
   if (!disponivel) return l;
-  const fixas = l[0] + l[1] + l[3];
-  const cabe = disponivel - DIVISORIAS - MINIMO_ARQUIVOS;
+  const fixas = l[0] + l[1] + l[2];
+  const cabe = disponivel - DIVISORIAS - MINIMO_PREVIA;
   if (fixas <= cabe) return l;
   const f = Math.max(0, cabe) / fixas;
-  return l.map((w, i) => (i === 2 ? w : Math.max(MINIMOS[i], Math.floor(w * f))));
+  return l.map((w, i) => (i === 3 ? w : Math.max(MINIMOS[i], Math.floor(w * f))));
 }
 
 function semAcento(s: string) {
@@ -358,8 +362,10 @@ export default function Navegacao({
     function mover(ev: MouseEvent) {
       const d = ev.clientX - inicio;
       const l = [...original];
-      if (indice === 2) l[3] = Math.max(MINIMO, original[3] - d);
-      else l[indice] = Math.max(MINIMO, original[indice] + d);
+      // Não deixa a área crescer a ponto de apertar a pré-visualização abaixo do mínimo.
+      const outras = original[0] + original[1] + original[2] - original[indice];
+      const maximo = Math.max(MINIMO, disponivel - DIVISORIAS - MINIMO_PREVIA - outras);
+      l[indice] = Math.min(maximo, Math.max(MINIMO, original[indice] + d));
       setLarguras(l);
     }
     function soltar() {
@@ -521,14 +527,34 @@ export default function Navegacao({
     );
   }
 
-  const colunas = `${efetivas[0]}px 5px ${efetivas[1]}px 5px minmax(${MINIMO}px, 1fr) 5px ${efetivas[3]}px`;
+  const colunas =
+    `${efetivas[0]}px ${DIVISORIA}px ${efetivas[1]}px ${DIVISORIA}px ${efetivas[2]}px ${DIVISORIA}px ` +
+    `minmax(200px, 1fr)`;
+  const divisoria = (i: number) => (
+    <div
+      className="divisoria"
+      role="separator"
+      aria-orientation="vertical"
+      title="Arraste para ajustar a largura"
+      onMouseDown={(e) => arrastar(i, e)}
+    />
+  );
+  const situacaoDe = (a: Arquivo) => {
+    const sit = a.situacao ? SITUACOES[a.situacao] : null;
+    if (!sit) return null;
+    // "No padrão" é o normal: só um sinal discreto; as demais situações aparecem por extenso.
+    if (sit.classe === "ok") return <Icone nome="certo" titulo={sit.nome} className="sit-ok" />;
+    return <span className={`selo ${sit.classe}`}>{sit.nome}</span>;
+  };
 
   return (
     <section className="navegacao">
       <div className="nav-areas" ref={medirAreas} style={{ gridTemplateColumns: colunas }}>
         {/* 1. Dossiês */}
         <div className="nav-area">
-          <h3>{raizes.length === 1 && raizes[0].nome_dossie ? `${raizes[0].nome_dossie}s` : "Dossiês"}</h3>
+          <div className="nav-cabeca">
+            <h3>{raizes.length === 1 && raizes[0].nome_dossie ? `${raizes[0].nome_dossie}s` : "Dossiês"}</h3>
+          </div>
           <input
             className="nav-filtro"
             placeholder="Filtrar…"
@@ -544,7 +570,8 @@ export default function Navegacao({
                 onClick={() => escolherVisao(v.id)}
                 title={descrever(v.filtros, rotuloFaceta, nomeAcervo).join(" · ")}
               >
-                <span className="nome">◆ {v.nome}</span>
+                <Icone nome="visao" className="icone" />
+                <span className="nome">{v.nome}</span>
                 <span className="qtd">{v.total}</span>
               </div>
             ))}
@@ -564,6 +591,7 @@ export default function Navegacao({
                     onClick={() => escolherDossie(x.raiz.pasta, caminho)}
                     title={caminho}
                   >
+                    {!x.entrada && <Icone nome="acervo" className="icone" />}
                     <span className="nome">{x.entrada ? x.entrada.nome : "Todo o acervo"}</span>
                     <span className="qtd">{x.entrada ? x.entrada.documentos : x.raiz.documentos}</span>
                   </div>
@@ -572,11 +600,13 @@ export default function Navegacao({
             })}
           </div>
         </div>
-        <div className="divisoria" onMouseDown={(e) => arrastar(0, e)} />
+        {divisoria(0)}
 
         {/* 2. Pastas */}
         <div className="nav-area">
-          <h3>{visao ? "Visão" : "Pastas"}</h3>
+          <div className="nav-cabeca">
+            <h3>{visao ? "Visão" : "Pastas"}</h3>
+          </div>
           <input
             className="nav-filtro"
             placeholder="Filtrar pastas abertas…"
@@ -589,7 +619,9 @@ export default function Navegacao({
             {visao && (
               <div className="nav-visao">
                 {renomeando === null ? (
-                  <strong className="nome-visao">◆ {visao.nome}</strong>
+                  <strong className="nome-visao">
+                    <Icone nome="visao" /> {visao.nome}
+                  </strong>
                 ) : (
                   <form
                     className="visao-form"
@@ -634,38 +666,44 @@ export default function Navegacao({
               </div>
             )}
             {!dossie && !visao && <p className="vazio">Escolha um dossiê.</p>}
-            {itensPasta.map(({ entrada: e, nivel }) => (
-              <div
-                key={e.caminho}
-                className={`nav-item pasta ${pasta === e.caminho ? "escolhido" : ""}`}
-                style={{ paddingLeft: `${0.4 + nivel * 0.9}rem` }}
-                onClick={() => escolherPasta(e.caminho)}
-                onDoubleClick={() => nivel > 0 && alternar(e.caminho)}
-                title={e.caminho}
-              >
-                <span
-                  className="seta"
-                  onClick={(ev) => {
-                    ev.stopPropagation();
-                    if (nivel > 0 && e.tem_subpastas) alternar(e.caminho);
-                  }}
+            {itensPasta.map(({ entrada: e, nivel }) => {
+              const aberto = nivel === 0 || abertos.has(e.caminho);
+              return (
+                <div
+                  key={e.caminho}
+                  className={`nav-item pasta ${pasta === e.caminho ? "escolhido" : ""}`}
+                  style={{ paddingLeft: `${0.3 + nivel * 0.75}rem` }}
+                  onClick={() => escolherPasta(e.caminho)}
+                  onDoubleClick={() => nivel > 0 && alternar(e.caminho)}
+                  title={e.caminho}
                 >
-                  {nivel === 0 ? "▾" : e.tem_subpastas ? (abertos.has(e.caminho) ? "▾" : "▸") : ""}
-                </span>
-                <span className="nome">📁 {e.nome}</span>
-                {nivel > 0 && <span className="qtd">{e.documentos || ""}</span>}
-              </div>
-            ))}
+                  <span
+                    className="seta"
+                    onClick={(ev) => {
+                      ev.stopPropagation();
+                      if (nivel > 0 && e.tem_subpastas) alternar(e.caminho);
+                    }}
+                  >
+                    {(nivel === 0 || e.tem_subpastas) && (
+                      <Icone nome={aberto ? "setaBaixo" : "setaDireita"} tamanho={12} />
+                    )}
+                  </span>
+                  <Icone nome={aberto && e.tem_subpastas ? "pastaAberta" : "pasta"} className="icone pasta-icone" />
+                  <span className="nome">{e.nome}</span>
+                  {nivel > 0 && <span className="qtd">{e.documentos || ""}</span>}
+                </div>
+              );
+            })}
           </div>
         </div>
-        <div className="divisoria" onMouseDown={(e) => arrastar(1, e)} />
+        {divisoria(1)}
 
         {/* 3. Arquivos */}
         <div className="nav-area">
-          <h3>
-            Arquivos{" "}
+          <div className="nav-cabeca">
+            <h3>Arquivos</h3>
             {(pasta || visao) && <span className="contagem">{arquivosVisiveis.length}</span>}
-          </h3>
+          </div>
           <input
             className="nav-filtro"
             placeholder="Filtrar arquivos…"
@@ -687,31 +725,30 @@ export default function Navegacao({
                 {arquivos.length ? "Nenhum arquivo com esse nome." : "Nenhum documento direto nesta pasta."}
               </p>
             )}
-            {arquivosVisiveis.map((a) => {
-              const sit = a.situacao ? SITUACOES[a.situacao] : null;
-              return (
-                <div
-                  key={a.id}
-                  className={`nav-item arquivo ${arquivoSel === a.id ? "escolhido" : ""}`}
-                  onClick={() => (setArquivoSel(a.id), setPaginaInicial(a.pagina ?? null), setFoco(a.caminho))}
-                  onDoubleClick={() => executar("abrir_documento", a.id)}
-                  title={a.caminho}
-                >
-                  <span className="icone" title={LEITURAS[a.leitura]}>
-                    {ICONES_LEITURA[a.leitura] ?? ""}
-                  </span>
-                  <span className="nome">
-                    {a.nome}
-                    {visao && <small className="local">{localDe(a.caminho)}</small>}
-                  </span>
-                  {visao && a.pagina ? <span className="pagina-achada">p. {a.pagina}</span> : null}
-                  {sit && <span className={`selo ${sit.classe}`}>{sit.nome}</span>}
-                </div>
-              );
-            })}
+            {arquivosVisiveis.map((a) => (
+              <div
+                key={a.id}
+                className={`nav-item arquivo ${arquivoSel === a.id ? "escolhido" : ""} ${visao ? "com-local" : ""}`}
+                onClick={() => (setArquivoSel(a.id), setPaginaInicial(a.pagina ?? null), setFoco(a.caminho))}
+                onDoubleClick={() => executar("abrir_documento", a.id)}
+                title={a.caminho}
+              >
+                <Icone
+                  nome={ICONES_LEITURA[a.leitura] ?? "arquivo"}
+                  titulo={LEITURAS[a.leitura]}
+                  className={`icone leitura-${a.leitura}`}
+                />
+                <span className="nome">
+                  {a.nome}
+                  {visao && <small className="local">{localDe(a.caminho)}</small>}
+                </span>
+                {visao && a.pagina ? <span className="pagina-achada">p. {a.pagina}</span> : null}
+                {situacaoDe(a)}
+              </div>
+            ))}
           </div>
         </div>
-        <div className="divisoria" onMouseDown={(e) => arrastar(2, e)} />
+        {divisoria(2)}
 
         {/* 4. Pré-visualização e detalhes */}
         <div className="nav-area detalhes">
@@ -727,6 +764,11 @@ export default function Navegacao({
                 {a === "previa" ? "Pré-visualização" : "Detalhes"}
               </button>
             ))}
+            {arquivo && (
+              <span className="nav-abas-nome" title={arquivo.caminho}>
+                {arquivo.nome}
+              </span>
+            )}
           </div>
           {!arquivo ? (
             <p className="vazio">Escolha um arquivo.</p>
@@ -739,11 +781,15 @@ export default function Navegacao({
             />
           ) : (
             <div className="nav-detalhes">
-              <strong className="nome-detalhe">{arquivo.nome}</strong>
+              <strong className="nome-detalhe">
+                <Icone nome={ICONES_LEITURA[arquivo.leitura] ?? "arquivo"} /> {arquivo.nome}
+              </strong>
               <div className="botoes-detalhe">
-                <button onClick={() => executar("abrir_documento", arquivo.id)}>Abrir</button>
+                <button onClick={() => executar("abrir_documento", arquivo.id)}>
+                  <Icone nome="abrir" /> Abrir
+                </button>
                 <button className="secundario" onClick={() => executar("mostrar_na_pasta", arquivo.id)}>
-                  Mostrar na pasta
+                  <Icone nome="pasta" /> Mostrar na pasta
                 </button>
                 {visao && raizArquivo && (
                   <button
@@ -751,17 +797,17 @@ export default function Navegacao({
                     title="Abre a pasta do documento na navegação"
                     onClick={() => irPara({ raiz: raizArquivo, caminho: arquivo.caminho, documentoId: arquivo.id, pagina: null })}
                   >
-                    Ir para a pasta
+                    <Icone nome="ir" /> Ir para a pasta
                   </button>
                 )}
                 {arquivo.situacao && (
                   <button className="secundario" onClick={() => onFicha(arquivo.id)}>
-                    Ficha…
+                    <Icone nome="etiqueta" /> Ficha…
                   </button>
                 )}
               </div>
               {arquivo.situacao && SITUACOES[arquivo.situacao] && (
-                <p>
+                <p className="situacao-detalhe">
                   <span className={`selo ${SITUACOES[arquivo.situacao].classe}`}>
                     {SITUACOES[arquivo.situacao].nome}
                   </span>
@@ -803,7 +849,10 @@ export default function Navegacao({
         </div>
       </div>
       <div className="nav-rodape" title={foco ?? ""}>
-        {foco ?? "Escolha um dossiê, uma pasta e um arquivo. Teclado: ↑ ↓ escolhem, → avança, ← volta, Enter abre."}
+        {foco && <Icone nome="pasta" className="icone" />}
+        <span className="nav-caminho">
+          {foco ?? "Escolha um dossiê, uma pasta e um arquivo. Teclado: ↑ ↓ escolhem, → avança, ← volta, Enter abre."}
+        </span>
         {foco && pasta && (
           <button className="discreto pequeno" onClick={() => invoke("abrir_pasta", { pasta }).catch((e) => onErro(String(e)))}>
             Abrir pasta no Explorador

@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { Icone } from "./Icones";
 
 type InfoPrevia = {
   tipo: "pdf" | "imagem" | "nenhum";
@@ -179,7 +180,7 @@ export default function Previa({ documentoId, versaoArquivo, pagina, onAbrir }: 
       <div className="previa-barra">
         {info.tipo === "pdf" && (
           <span className="previa-pagina">
-            Página{" "}
+            <span className="rotulo-estreito">Página </span>
             <input
               type="number"
               min={1}
@@ -194,11 +195,11 @@ export default function Previa({ documentoId, versaoArquivo, pagina, onAbrir }: 
           </span>
         )}
         <span className="previa-zoom">
-          <button className="pequeno" onClick={onAbrir} title="Abrir no programa padrão">
-            Abrir
+          <button className="pequeno" onClick={onAbrir} title="Abrir no programa padrão" aria-label="Abrir">
+            <Icone nome="abrir" tamanho={14} /> <span className="rotulo-estreito">Abrir</span>
           </button>
-          <button className="secundario pequeno" onClick={() => mudarZoom(-1)} title="Diminuir (−)">
-            −
+          <button className="secundario pequeno" onClick={() => mudarZoom(-1)} title="Diminuir (−)" aria-label="Diminuir">
+            <Icone nome="menos" tamanho={14} />
           </button>
           <button
             className="secundario pequeno"
@@ -207,8 +208,8 @@ export default function Previa({ documentoId, versaoArquivo, pagina, onAbrir }: 
           >
             {zoom === 1 ? "Largura" : `${Math.round(zoom * 100)}%`}
           </button>
-          <button className="secundario pequeno" onClick={() => mudarZoom(1)} title="Aumentar (+)">
-            +
+          <button className="secundario pequeno" onClick={() => mudarZoom(1)} title="Aumentar (+)" aria-label="Aumentar">
+            <Icone nome="mais" tamanho={14} />
           </button>
         </span>
       </div>

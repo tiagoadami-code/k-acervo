@@ -7,6 +7,7 @@ import TelaFicha from "./Ficha";
 import TelaBusca, { type BuscaRef } from "./Busca";
 import Atualizacao from "./Atualizacao";
 import Navegacao, { type Destino } from "./Navegacao";
+import { Icone } from "./Icones";
 import type { Visao } from "./visoes";
 import "./App.css";
 
@@ -345,7 +346,10 @@ function App() {
   return (
     <div className="app">
       <header className="topo">
-        <h1>K-Acervo</h1>
+        <h1>
+          <span className="marca" aria-hidden="true">K</span>
+          K-Acervo
+        </h1>
         <nav className="abas-topo">
           <button className={tela === "navegar" ? "ativa" : ""} onClick={() => setTela("navegar")}>
             Navegar
@@ -361,12 +365,16 @@ function App() {
             setTimeout(() => busca.current?.focar(), 0);
           }}
         >
-          Buscar… <kbd>Ctrl</kbd> + <kbd>K</kbd>
+          <Icone nome="lupa" />
+          <span className="abrir-busca-texto">Buscar…</span>
+          <span className="atalho">
+            <kbd>Ctrl</kbd> + <kbd>K</kbd>
+          </span>
         </button>
         <Atualizacao versao={versao} />
       </header>
 
-      <main className="conteudo">
+      <main className={`conteudo ${tela === "navegar" ? "navegar" : ""}`}>
         {buscaAberta && (
           <TelaBusca
             ref={busca}

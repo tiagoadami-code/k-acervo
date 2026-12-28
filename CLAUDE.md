@@ -248,6 +248,12 @@ Cada fase só começa quando a anterior está em uso real. **Comece pela Fase 1 
 | Tolerância da busca (Passo 9) | Abreviações na seção `[abreviacoes]` do esquema de cada acervo (sigla = significado), editáveis na aba "Abreviações" do Cadastro do esquema, com a lista sugerida nos modelos (LC, IN, EC, PL, NT, SC, RFB, CGSN, CND, CPEN, IBS/CBS); a busca junta as de todos os acervos e procura os dois lados. Erros de digitação: uma palavra de 4 letras ou mais que não existe em nenhum índice é procurada também pelas até 5 parecidas que existem (1 letra de diferença; 2 a partir de 8 letras; letras invertidas contam 1), entre as que começam pela 1ª ou 2ª letra digitada. A busca mostra "Também procurado: …" | Escolha do dono: as abreviações viajam com as pastas; palavras que existem nunca são trocadas |
 | Ordem das listas de escolha | Em ordem alfabética (sem diferenciar acentos e maiúsculas; números em ordem numérica): valores das facetas e tipos de documento na ficha, tipos no Cadastro do esquema e modelos de esquema. Exceção por faceta: `manter_ordem = true` no esquema (marca "Manter a ordem da lista" no Cadastro), que usa a ordem do arquivo | Pedido do dono: achar a opção mais rápido |
 
+### 28/12/2026
+
+| Tema | Decisão | Motivo |
+| --- | --- | --- |
+| Visual da interface (começando pela Navegar) | Fundo cinza suave, azul-petróleo como destaque, Segoe UI, ícones próprios de traço único (`src/Icones.tsx`, sem emojis). Cores e medidas como variáveis no início de `App.css` (`--fundo`, `--destaque` etc.). Topo branco e baixo, com a busca no centro e Ctrl + K visível. Na Navegar: listas compactas, o escolhido com fundo azul-petróleo claro e barra à esquerda (cheio na área em que está o teclado), a área ativa com borda em destaque, a pré-visualização ocupando o resto da largura e "No padrão" como ✓ verde (as outras situações por extenso). Validado em 1280 × 800 e na janela mínima de 900 × 600 | Aprovado pelo dono a partir de capturas de antes e depois; a mesma direção vale para a Busca, a Ficha e as Pastas vigiadas nas próximas etapas |
+
 ## 9. Em aberto (não decidir sozinho; perguntar ao dono)
 
 - Validade de alerta de cada tipo de documento do esquema Clientes PJ (ex.: cartão CNPJ).
