@@ -1,37 +1,40 @@
 :root {
-  /* Cores, fontes e medidas do visual (paleta do projeto no Stitch, 28/12/2026). */
-  --fundo: #faf9f6; /* superfície */
-  --fundo-2: #f4f3f1; /* superfície baixa: trilhos e cabeçalhos */
-  --fundo-3: #efeeeb;
-  --fundo-4: #e9e8e5; /* atrás da página na pré-visualização */
+  /* Cores, fontes e medidas do visual: design system "K-Acervo Workspace" do Stitch
+     (tema Windows 11 / Fluent, 28/12/2026). */
+  --fundo: #f3f5f8; /* superfície */
+  --fundo-2: #eef1f5; /* superfície baixa: trilhos e cabeçalhos */
+  --fundo-3: #e5e9f0;
+  --fundo-4: #dce1e9; /* atrás da página na pré-visualização */
   --painel: #ffffff;
-  --borda: #e3e2e0;
-  --borda-suave: #efeeeb;
-  --borda-forte: #c9c7c2; /* campos e barras de rolagem */
-  --texto: #1a1c1a;
-  --texto-2: #5e5f5d;
-  --texto-3: #6f706d;
-  --destaque: #760009; /* vinho */
-  --destaque-hover: #991b1b;
-  --destaque-forte: #5c0007; /* texto sobre o fundo claro do escolhido */
-  --destaque-claro: #ffedea;
-  --destaque-suave: #fff6f4;
-  --linha-hover: #f4f3f1;
-  --anel-foco: rgba(118, 0, 9, 0.22);
+  --borda: #e0e4ea;
+  --borda-suave: #eef1f5;
+  --borda-forte: #c5ccd6; /* campos e barras de rolagem */
+  --texto: #181c24;
+  --texto-2: #555d6b;
+  --texto-3: #6e7785;
+  --destaque: #005fb8; /* azul do Windows 11 */
+  --destaque-hover: #004e98;
+  --destaque-forte: #00458a; /* texto sobre o fundo claro do escolhido */
+  --destaque-claro: #ebf3fc;
+  --destaque-suave: #f5f9fe;
+  --linha-hover: #eef1f5;
+  --anel-foco: rgba(0, 95, 184, 0.25);
   --ok: #15803d;
   --ok-claro: #e7f5ec;
   --aviso: #b45309;
   --erro: #ba1a1a;
   --erro-claro: #ffdad6;
   --erro-borda: #f3b9b2;
-  --sombra: rgba(26, 28, 26, 0.08);
-  --sombra-forte: rgba(26, 28, 26, 0.16);
-  --fonte: "Plus Jakarta Sans", "Segoe UI", system-ui, sans-serif;
-  --fonte-titulo: "Source Serif 4", Georgia, serif;
+  --sombra: rgba(24, 28, 36, 0.08);
+  --sombra-forte: rgba(24, 28, 36, 0.16);
+  --sombra-painel: 0 1px 2px rgba(24, 28, 36, 0.05);
+  --fonte: "Inter", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  --fonte-titulo: var(--fonte);
   --fonte-mono: "Source Code Pro", Consolas, monospace;
   --altura-topo: 46px;
   --altura-rodape: 24px;
-  --raio: 6px;
+  --raio: 4px; /* botões, campos e linhas das listas */
+  --raio-cartao: 8px; /* áreas e cartões */
 
   font-family: var(--fonte);
   font-size: 13px;
@@ -78,7 +81,7 @@ body {
   place-items: center;
   width: 24px;
   height: 24px;
-  border-radius: 6px;
+  border-radius: var(--raio);
   background: var(--destaque);
   color: #fff;
   font-size: 13px;
@@ -107,16 +110,17 @@ body {
 .cartao {
   background: #fff;
   border: 1px solid var(--borda);
-  border-radius: 8px;
+  border-radius: var(--raio-cartao);
+  box-shadow: var(--sombra-painel);
   padding: 1rem 1.25rem;
 }
 
 .cartao h2 {
   margin: 0 0 0.5rem;
   font-family: var(--fonte-titulo);
-  font-size: 18px;
+  font-size: 16px;
   font-weight: 600;
-  letter-spacing: -0.2px;
+  line-height: 1.4;
 }
 
 .cartao h3 {
@@ -137,7 +141,7 @@ body {
 button {
   font: inherit;
   padding: 0.45rem 0.9rem;
-  border-radius: 6px;
+  border-radius: var(--raio);
   border: 1px solid var(--destaque);
   background: var(--destaque);
   color: #fff;
@@ -245,9 +249,9 @@ tr.ausente td {
 .titulo-linha h2 {
   margin: 0;
   font-family: var(--fonte-titulo);
-  font-size: 18px;
+  font-size: 16px;
   font-weight: 600;
-  letter-spacing: -0.2px;
+  line-height: 1.4;
 }
 
 .vazio {
@@ -354,7 +358,7 @@ button.selo {
 select {
   font: inherit;
   padding: 0.3rem 0.4rem;
-  border-radius: 6px;
+  border-radius: var(--raio);
   border: 1px solid var(--borda-forte);
   background: #fff;
 }
@@ -438,9 +442,9 @@ textarea {
 .cadastro-topo h2 {
   margin: 0 0 0.2rem;
   font-family: var(--fonte-titulo);
-  font-size: 18px;
+  font-size: 16px;
   font-weight: 600;
-  letter-spacing: -0.2px;
+  line-height: 1.4;
 }
 
 .abas {
@@ -521,7 +525,7 @@ code {
   margin: 0 0 0.75rem;
   padding: 0;
   border: 1px solid var(--borda);
-  border-radius: 6px;
+  border-radius: var(--raio);
 }
 
 .facetas-lista li {
@@ -818,7 +822,12 @@ code {
   font-size: 1.05rem;
   padding: 0.55rem 0.75rem;
   border: 2px solid var(--destaque);
-  border-radius: 6px;
+  border-radius: var(--raio);
+}
+
+.busca-entrada:focus {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--anel-foco);
 }
 
 .filtros-ativos {
@@ -999,7 +1008,7 @@ code {
   gap: 0.6rem;
   background: #fff7d6;
   color: #5c4400;
-  border-radius: 6px;
+  border-radius: var(--raio);
   padding: 0.45rem 0.75rem;
   font-size: 0.9rem;
 }
@@ -1171,7 +1180,8 @@ code {
   min-height: 0;
   background: var(--painel);
   border: 1px solid var(--borda);
-  border-radius: var(--raio);
+  border-radius: var(--raio-cartao);
+  box-shadow: var(--sombra-painel);
   overflow: hidden;
 }
 
@@ -1235,7 +1245,7 @@ code {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-family: var(--fonte-titulo);
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 600;
   line-height: 1.3;
   color: var(--texto);
@@ -1316,7 +1326,7 @@ code {
   background: var(--linha-hover);
 }
 
-/* Escolhido (como no Stitch): fundo rosado, texto vinho-escuro e ícone vinho "cheio". */
+/* Escolhido (como no Stitch): fundo azul-claro, texto azul-escuro e ícone azul "cheio". */
 .nav-item.escolhido {
   background: var(--destaque-claro);
   color: var(--destaque-forte);
@@ -1328,7 +1338,7 @@ code {
   opacity: 0.75;
 }
 
-/* Na área em que o teclado está, o escolhido ganha também um contorno vinho. */
+/* Na área em que o teclado está, o escolhido ganha também um contorno azul. */
 .nav-lista:focus .nav-item.escolhido {
   box-shadow: inset 0 0 0 1px var(--destaque);
 }
@@ -1426,7 +1436,7 @@ code {
   overflow: hidden;
   text-overflow: ellipsis;
   color: var(--texto-3);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: normal;
 }
 
@@ -1719,14 +1729,15 @@ code {
   border-color: var(--borda-forte);
 }
 
+/* Filtro ligado: pílula azul cheia, com texto branco. */
 .navegacao .nav-cabeca button.chip.ligado {
-  background: var(--destaque-claro);
+  background: var(--destaque);
   border-color: var(--destaque);
-  color: var(--destaque-forte);
+  color: #fff;
 }
 
 .navegacao .nav-cabeca button.chip.ligado:hover:not(:disabled) {
-  background: var(--destaque-claro);
+  background: var(--destaque-hover);
   border-color: var(--destaque-hover);
 }
 
@@ -1762,7 +1773,7 @@ code {
 .navegacao ::-webkit-scrollbar-thumb {
   background: var(--borda-forte);
   border: 2px solid transparent;
-  border-radius: 6px;
+  border-radius: var(--raio);
   background-clip: padding-box;
 }
 

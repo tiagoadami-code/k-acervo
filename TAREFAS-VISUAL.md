@@ -1,7 +1,7 @@
 # Tarefas: visual do K-Acervo conforme o projeto no Stitch
 
 Referência: projeto **K-Acervo Modern UI Redesign** no Stitch, telas "Gerenciador Principal" e "Configurações e Preferências" (28/12/2026).
-Já feito em 28/12/2026: troca de nomes na interface (Gabinete, Gaveta, Detalhe, Tipo de arquivo), paleta e fontes do Stitch em todas as telas, decisões D1 e D2 e tarefas T3, T4, T5, T6, T7, T9 e T10 (marcadas com ✅).
+Já feito em 28/12/2026: troca de nomes na interface (Gabinete, Gaveta, Detalhe, Tipo de arquivo), paleta e fontes do Stitch em todas as telas (atualizadas para o tema azul do Windows 11 e a fonte Inter, conforme a nova versão do projeto no Stitch), decisões D1 e D2 e tarefas T3, T4, T5, T6, T7, T9 e T10 (marcadas com ✅).
 
 Legenda de tamanho: **P** = pequena (até 1 hora), **M** = média (meio dia), **G** = grande (1 dia ou mais).
 
@@ -23,14 +23,14 @@ Legenda de tamanho: **P** = pequena (até 1 hora), **M** = média (meio dia), **
 | --- | --- | --- | --- | --- |
 | T1 | **Caminho ativo no topo**: "Gabinete › Gaveta › pasta", depois da marca e de uma barra "/", com cada trecho clicável | Clicar num trecho volta para ele; texto longo é cortado com "…" | M | — |
 | T2 | **Barra de gabinetes** acima das áreas: um botão por gabinete (pasta vigiada), com o escolhido marcado com ✓ | Escolher um gabinete mostra só as gavetas dele na 1ª área; a escolha fica guardada | M | — |
-| T3 ✅ | **Escolhido no estilo do Stitch**: fundo `#ffedea`, texto vinho-escuro e ícone vinho, sem o fundo cheio | A área em que está o teclado continua visível (borda em destaque) | P | — |
+| T3 ✅ | **Escolhido no estilo do Stitch**: fundo `#ebf3fc`, texto azul-escuro e ícone azul, sem o fundo cheio | A área em que está o teclado continua visível (borda em destaque) | P | — |
 | T4 ✅ | **Ícones**: pasta aberta na gaveta escolhida e pasta fechada nas outras; versão "cheia" do ícone no escolhido | Desenhos em `src/Icones.tsx`, sem fonte de ícones externa | P | — |
 | T5 ✅ | **Cabeçalhos das áreas**: título e contagem por extenso ("31 gavetas", "17 pastas", "12 itens"); acima da árvore, "Gaveta ativa" e o nome da gaveta | Contagens corretas com filtro rápido ativo | P | — |
 | T6 ✅ | **Arquivo em duas linhas**: nome e, embaixo, "248 KB · 2 págs · 15/12/2015" | Usa tamanho, páginas e data que o catálogo já tem; o selo de situação continua | M | — |
 | T7 ✅ | **Filtro "Somente PDF"** ao lado do filtro rápido dos arquivos | Liga e desliga; o teclado continua funcionando | P | — |
 | T8 | **Barra da pré-visualização**: girar a página (só na tela, o arquivo não muda), zoom com a porcentagem entre − e + ("100%"), "Página 1 / N" | PageUp e PageDown continuam funcionando | M | — |
 | T9 ✅ | **Rodapé**: ícone, caminho completo em Source Code Pro, tamanho do arquivo e, à direita, "Só na nuvem" ou "No computador" | O app já sabe se o arquivo está só na nuvem | P | — |
-| T10 ✅ | **Larguras ajustadas às fontes novas** (a Plus Jakarta Sans é mais larga que a Segoe UI) | Conferido em 1280 × 800 e em 900 × 600 | P | — |
+| T10 ✅ | **Larguras ajustadas às fontes novas** (conferido de novo com a Inter) | Conferido em 1280 × 800 e em 900 × 600 | P | — |
 | T11 | **Três colunas do Stitch**: pastas em cima e arquivos embaixo, com divisória horizontal ajustável | Teclado: → avança e ← volta, como hoje | G | D3 |
 | T12 | **Trilho de telas** à esquerda: Navegar, Busca e Pastas vigiadas (e Configurações, se D5 for "criar") | Ctrl + K continua abrindo a busca | M | D4 |
 
@@ -38,9 +38,9 @@ Legenda de tamanho: **P** = pequena (até 1 hora), **M** = média (meio dia), **
 
 | # | Tarefa | Como fica pronta | Tam. | Depende |
 | --- | --- | --- | --- | --- |
-| T13 | **Botões no padrão do Stitch** em todas as telas: principal vinho cheio, secundário branco com borda, ícone e texto, anel de foco vinho | Nenhum botão com o azul antigo | P | — |
+| T13 | **Botões no padrão do Stitch** em todas as telas: principal azul cheio, secundário branco com borda, ícone e texto, anel de foco azul, cantos de 4px | Nenhum botão com o azul antigo | P | — |
 | T14 | **Busca**: resultados em cartões, detalhes como etiquetas, filtros com contagem no estilo do Stitch; corrigir a rolagem que esconde o topo ao abrir a busca | Topo sempre visível; Enter, setas e Ctrl + Enter funcionando | M | — |
-| T15 | **Ficha**: título serifado, campos com fundo `#f4f3f1` e borda, foco vinho, "Salvar" e "Cancelar" no cabeçalho | Valores manuais continuam protegidos | M | — |
+| T15 | **Ficha**: título em Inter 600, campos com fundo `#eef1f5` e borda, foco azul, "Salvar" e "Cancelar" no cabeçalho | Valores manuais continuam protegidos | M | — |
 | T16 | **Pastas vigiadas**: em cartões, como as seções das Configurações do Stitch (título, descrição, ações à direita) | Mesmas ações de hoje | P | — |
 | T17 | **Cadastro do esquema** no arranjo das Configurações do Stitch: categorias à esquerda (Detalhes, Tipos de arquivo, Abreviações) e formulário em cartões à direita, com "Salvar alterações" e "Desfazer" no cabeçalho | Prévia e confirmação antes de gravar, como hoje | M | — |
 | T18 | **Tela de Configurações** com as opções de D5 | As opções ficam guardadas no computador | M | D5 |
@@ -55,7 +55,7 @@ Legenda de tamanho: **P** = pequena (até 1 hora), **M** = média (meio dia), **
 
 | Item do Stitch | Motivo |
 | --- | --- |
-| Nome e logotipo "FileCenter" | É de outro produto; o K-Acervo mantém o próprio nome e a marca "K" |
+| Nome e logotipo "FileCenter" (1ª versão do Stitch) | É de outro produto. A versão atual do Stitch já usa "K-Acervo"; o app mantém a marca "K" |
 | Digitalizar, perfis de scanner e OCR | Fases 2 e 4 |
 | Entrada | Caixa de entrada é da Fase 2 |
 | PDF e Imagem (editores), anotar | Fase 3; anotar altera o arquivo |

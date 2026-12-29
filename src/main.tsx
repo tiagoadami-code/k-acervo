@@ -3,17 +3,16 @@ import ReactDOM from "react-dom/client";
 import App from "./App";
 
 // Fontes do visual (vão dentro do app: nada é buscado na internet).
-// Plus Jakarta Sans no texto, Source Serif 4 nos títulos e Source Code Pro em caminhos e códigos.
-import "@fontsource/plus-jakarta-sans/latin-400.css";
-import "@fontsource/plus-jakarta-sans/latin-ext-400.css";
-import "@fontsource/plus-jakarta-sans/latin-500.css";
-import "@fontsource/plus-jakarta-sans/latin-ext-500.css";
-import "@fontsource/plus-jakarta-sans/latin-600.css";
-import "@fontsource/plus-jakarta-sans/latin-ext-600.css";
-import "@fontsource/plus-jakarta-sans/latin-700.css";
-import "@fontsource/plus-jakarta-sans/latin-ext-700.css";
-import "@fontsource/source-serif-4/latin-600.css";
-import "@fontsource/source-serif-4/latin-ext-600.css";
+// Inter no texto e nos títulos (a mais próxima da Segoe UI Variable do Windows 11) e
+// Source Code Pro em caminhos e códigos, como no design system do Stitch.
+import "@fontsource/inter/latin-400.css";
+import "@fontsource/inter/latin-ext-400.css";
+import "@fontsource/inter/latin-500.css";
+import "@fontsource/inter/latin-ext-500.css";
+import "@fontsource/inter/latin-600.css";
+import "@fontsource/inter/latin-ext-600.css";
+import "@fontsource/inter/latin-700.css";
+import "@fontsource/inter/latin-ext-700.css";
 import "@fontsource/source-code-pro/latin-500.css";
 import "@fontsource/source-code-pro/latin-ext-500.css";
 
