@@ -141,6 +141,8 @@ function App() {
   // Muda quando o catálogo muda, para a busca refazer a consulta.
   const [versaoCatalogo, setVersaoCatalogo] = useState(0);
   const busca = useRef<BuscaRef>(null);
+  // Lugar no topo onde a Navegar mostra o caminho ativo.
+  const [slotCaminho, setSlotCaminho] = useState<HTMLDivElement | null>(null);
   // Documentos que faltam ler (null = leitura parada).
   const [lendo, setLendo] = useState<number | null>(null);
 
@@ -358,6 +360,8 @@ function App() {
             Pastas vigiadas
           </button>
         </nav>
+        {/* Caminho ativo da Navegar (Gabinete › Gaveta › pasta), desenhado pela própria Navegar. */}
+        <div className="topo-caminho" ref={setSlotCaminho} />
         <button
           className="abrir-busca"
           onClick={() => {
@@ -395,7 +399,7 @@ function App() {
           <>
             {erroNavegacao && (
               <p className="erro" onClick={() => setErroNavegacao(null)} title="Clique para fechar">
-                {erroNavegacao} ✕
+                {erroNavegacao} <Icone nome="fechar" tamanho={12} />
               </p>
             )}
             <Navegacao
@@ -409,6 +413,7 @@ function App() {
               onVisoesMudaram={() => setVersaoVisoes((v) => v + 1)}
               onFicha={setFichaDe}
               onErro={mostrarErroNavegacao}
+              slotCaminho={slotCaminho}
             />
           </>
         )}
@@ -419,7 +424,7 @@ function App() {
           <div className="titulo-linha">
             <h2>Pastas vigiadas</h2>
             <button onClick={adicionarPasta} disabled={varrendo}>
-              Adicionar pasta…
+              <Icone nome="mais" tamanho={14} /> Adicionar pasta…
             </button>
           </div>
           <p className="aviso">
@@ -432,111 +437,122 @@ function App() {
           {pastas.length === 0 ? (
             <p className="vazio">Nenhuma pasta vigiada ainda.</p>
           ) : (
-            <table className="pastas">
-              <thead>
-                <tr><th>Pasta</th><th>Gabinete</th><th>Documentos</th><th>Situação</th><th></th></tr>
-              </thead>
-              <tbody>
-                {pastas.map((p) => (
-                  <tr key={p.caminho} className={p.caminho === selecionada ? "selecionada" : ""}>
-                    <td className="caminho">{p.caminho}</td>
-                    <td>
-                      {p.acervo && (
-                        <>
-                          <strong>{p.acervo}</strong>{" "}
-                          <button
-                            className="secundario pequeno botao-cadastro"
-                            title="Detalhes e tipos de arquivo deste gabinete"
-                            onClick={() => setCadastroDe(p.caminho)}
-                          >
-                            ⚙ Cadastro do esquema…
-                          </button>
-                          {p.aviso_esquema && (
-                            <div className="aviso-esquema">
-                              ⚠ {p.aviso_esquema}
-                              <div>
-                                <button
-                                  className="secundario pequeno"
-                                  disabled={varrendo}
-                                  onClick={() => vigiarPastaAcima(p.caminho)}
-                                >
-                                  Vigiar a pasta acima…
-                                </button>
-                              </div>
-                            </div>
-                          )}
-                          <div className="contagens">
-                            {SITUACOES.filter((s) => p.situacoes[s.codigo]).map((s) => (
-                              <button
-                                key={s.codigo}
-                                className={`selo ${s.classe} clicavel`}
-                                title={`Ver só "${s.nome}"`}
-                                onClick={() => verDocumentos(p.caminho, s.codigo)}
-                              >
-                                {p.situacoes[s.codigo]} {s.nome.toLowerCase()}
-                              </button>
-                            ))}
-                          </div>
-                        </>
+            <div className="pastas-lista">
+              {pastas.map((p) => (
+                <article
+                  key={p.caminho}
+                  className={`pasta-cartao ${p.caminho === selecionada ? "selecionada" : ""}`}
+                >
+                  <div className="pasta-cartao-icone" aria-hidden="true">
+                    <Icone nome="acervo" tamanho={18} />
+                  </div>
+                  <div className="pasta-cartao-texto">
+                    <div className="pasta-cartao-titulo">
+                      <h3>{p.acervo ?? p.caminho.split(/[\\/]/).pop()}</h3>
+                      {p.situacao === "vigiando" && (
+                        <span className="selo ok">
+                          <span className="ponto" aria-hidden="true" /> Vigiando
+                        </span>
                       )}
-                      {p.erro_esquema && (
-                        <div className="erro-esquema">
-                          <span className="selo falha" title={p.erro_esquema}>⚠ Esquema com erro</span>
-                          <pre>{p.erro_esquema}</pre>
-                          <button className="secundario" onClick={() => relerEsquema(p.caminho)}>
-                            Reler esquema
-                          </button>
-                        </div>
-                      )}
-                      {!p.acervo && !p.erro_esquema && aplicandoEm !== p.caminho && (
-                        <button className="secundario" onClick={() => setAplicandoEm(p.caminho)}>
-                          Aplicar esquema…
-                        </button>
-                      )}
-                      {aplicandoEm === p.caminho && (
-                        <div className="aplicar">
-                          <select
-                            value={modeloEscolhido}
-                            onChange={(e) => setModeloEscolhido(e.target.value)}
-                          >
-                            {modelos.map((m) => (
-                              <option key={m.codigo} value={m.codigo}>{m.nome}</option>
-                            ))}
-                          </select>
-                          <button onClick={() => criarEsquema(p.caminho)}>Criar</button>
-                          <button className="discreto" onClick={() => setAplicandoEm(null)}>
-                            Cancelar
-                          </button>
-                        </div>
-                      )}
-                    </td>
-                    <td className="numero">{p.total_documentos}</td>
-                    <td>
-                      {p.situacao === "vigiando" && <span className="selo ok">● Vigiando</span>}
                       {p.situacao === "erro" && (
-                        <span className="selo falha" title={p.erro ?? ""}>⚠ Não vigiada</span>
+                        <span className="selo falha" title={p.erro ?? ""}>
+                          <Icone nome="alerta" tamanho={12} /> Não vigiada
+                        </span>
                       )}
                       {p.situacao === "parada" && <span className="selo">Parada</span>}
-                    </td>
-                    <td className="botoes">
-                      <button className="secundario" onClick={() => verDocumentos(p.caminho)}>
-                        Ver documentos
-                      </button>
+                      <span className="pasta-cartao-total">
+                        {p.total_documentos.toLocaleString("pt-BR")} documento{p.total_documentos === 1 ? "" : "s"}
+                      </span>
+                    </div>
+                    <span className="caminho">{p.caminho}</span>
+                    {p.acervo && (
+                      <div className="contagens">
+                        {SITUACOES.filter((s) => p.situacoes[s.codigo]).map((s) => (
+                          <button
+                            key={s.codigo}
+                            className={`selo ${s.classe} clicavel`}
+                            title={`Ver só "${s.nome}"`}
+                            onClick={() => verDocumentos(p.caminho, s.codigo)}
+                          >
+                            {p.situacoes[s.codigo]} {s.nome.toLowerCase()}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    {p.aviso_esquema && (
+                      <div className="aviso-esquema">
+                        <Icone nome="alerta" tamanho={13} /> {p.aviso_esquema}
+                        <div>
+                          <button
+                            className="secundario pequeno"
+                            disabled={varrendo}
+                            onClick={() => vigiarPastaAcima(p.caminho)}
+                          >
+                            Vigiar a pasta acima…
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                    {p.erro_esquema && (
+                      <div className="erro-esquema">
+                        <span className="selo falha" title={p.erro_esquema}>
+                          <Icone nome="alerta" tamanho={12} /> Esquema com erro
+                        </span>
+                        <pre>{p.erro_esquema}</pre>
+                        <button className="secundario" onClick={() => relerEsquema(p.caminho)}>
+                          <Icone nome="atualizar" tamanho={14} /> Reler esquema
+                        </button>
+                      </div>
+                    )}
+                    {aplicandoEm === p.caminho && (
+                      <div className="aplicar">
+                        <select
+                          value={modeloEscolhido}
+                          onChange={(e) => setModeloEscolhido(e.target.value)}
+                        >
+                          {modelos.map((m) => (
+                            <option key={m.codigo} value={m.codigo}>{m.nome}</option>
+                          ))}
+                        </select>
+                        <button onClick={() => criarEsquema(p.caminho)}>Criar</button>
+                        <button className="discreto" onClick={() => setAplicandoEm(null)}>
+                          Cancelar
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                  <div className="pasta-cartao-acoes">
+                    {p.acervo && (
                       <button
                         className="secundario"
-                        onClick={() => executarVarredura("varrer_pasta", p.caminho)}
-                        disabled={varrendo}
+                        title="Detalhes e tipos de arquivo deste gabinete"
+                        onClick={() => setCadastroDe(p.caminho)}
                       >
-                        Varrer de novo
+                        <Icone nome="ajustes" tamanho={14} /> Cadastro do esquema…
                       </button>
-                      <button className="discreto" onClick={() => pararDeVigiar(p.caminho)}>
-                        Parar de vigiar
+                    )}
+                    {!p.acervo && !p.erro_esquema && aplicandoEm !== p.caminho && (
+                      <button className="secundario" onClick={() => setAplicandoEm(p.caminho)}>
+                        <Icone nome="ajustes" tamanho={14} /> Aplicar esquema…
                       </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+                    )}
+                    <button className="secundario" onClick={() => verDocumentos(p.caminho)}>
+                      <Icone nome="olho" tamanho={14} /> Ver documentos
+                    </button>
+                    <button
+                      className="secundario"
+                      onClick={() => executarVarredura("varrer_pasta", p.caminho)}
+                      disabled={varrendo}
+                    >
+                      <Icone nome="atualizar" tamanho={14} /> Varrer de novo
+                    </button>
+                    <button className="discreto" onClick={() => pararDeVigiar(p.caminho)}>
+                      Parar de vigiar
+                    </button>
+                  </div>
+                </article>
+              ))}
+            </div>
           )}
 
           {varrendo && (

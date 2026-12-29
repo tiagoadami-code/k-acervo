@@ -1,6 +1,7 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { ask } from "@tauri-apps/plugin-dialog";
+import { Icone } from "./Icones";
 import {
   completar,
   FILTROS_VAZIOS,
@@ -95,7 +96,7 @@ const TelaBusca = forwardRef<BuscaRef, Props>(function TelaBusca(
   const [selecionado, setSelecionado] = useState(0);
   const [abertas, setAbertas] = useState<string[]>([]);
   const entrada = useRef<HTMLInputElement>(null);
-  const lista = useRef<HTMLTableSectionElement>(null);
+  const lista = useRef<HTMLDivElement>(null);
 
   useImperativeHandle(ref, () => ({
     focar: () => {
@@ -257,7 +258,9 @@ const TelaBusca = forwardRef<BuscaRef, Props>(function TelaBusca(
               title={dica(c.valor)}
               onClick={() => aoClicar(c.valor)}
             >
-              <span className="caixa">{marcado(c.valor) ? "☑" : "☐"}</span>
+              <span className="caixa" aria-hidden="true">
+                {marcado(c.valor) && <Icone nome="certo" tamanho={11} />}
+              </span>
               <span className="rotulo">{rotulo(c.valor)}</span>
               <span className="qtd">{c.quantidade}</span>
             </li>
@@ -288,7 +291,9 @@ const TelaBusca = forwardRef<BuscaRef, Props>(function TelaBusca(
           onChange={(e) => setFiltros((f) => ({ ...f, texto: e.target.value }))}
           onKeyDown={teclas}
         />
-        <button className="discreto" onClick={onFechar}>Fechar busca</button>
+        <button className="secundario" onClick={onFechar} title="Fechar a busca (Esc com a caixa vazia)">
+          <Icone nome="fechar" tamanho={14} /> Fechar busca
+        </button>
       </div>
 
       <div className="visoes-linha">
@@ -300,10 +305,15 @@ const TelaBusca = forwardRef<BuscaRef, Props>(function TelaBusca(
             title={`Abrir a visão "${v.nome}"`}
           >
             <button className="visao-abrir" onClick={() => abrirVisao(v)}>
-              ◆ {v.nome} <span className="qtd">{v.total}</span>
+              <Icone nome="visao" tamanho={12} /> {v.nome} <span className="qtd">{v.total}</span>
             </button>
-            <button className="visao-excluir" title="Excluir esta visão" onClick={() => excluirVisao(v)}>
-              ✕
+            <button
+              className="visao-excluir"
+              title="Excluir esta visão"
+              aria-label={`Excluir a visão ${v.nome}`}
+              onClick={() => excluirVisao(v)}
+            >
+              <Icone nome="fechar" tamanho={12} />
             </button>
           </span>
         ))}
@@ -323,7 +333,7 @@ const TelaBusca = forwardRef<BuscaRef, Props>(function TelaBusca(
             ) : (
               (filtros.texto.trim() !== "" || temFiltro) && (
                 <button className="secundario pequeno" onClick={() => (setComoNova(true), setNomeVisao(""))}>
-                  ◆ Salvar como visão…
+                  <Icone nome="visao" tamanho={12} /> Salvar como visão…
                 </button>
               )
             )
@@ -358,7 +368,7 @@ const TelaBusca = forwardRef<BuscaRef, Props>(function TelaBusca(
         <div className="filtros-ativos">
           {filtros.pasta !== null && (
             <span className="filtro-ativo" onClick={() => setFiltros((f) => ({ ...f, pasta: null }))}>
-              Gabinete: {resultado?.acervos[filtros.pasta] ?? filtros.pasta} ✕
+              Gabinete: {resultado?.acervos[filtros.pasta] ?? filtros.pasta} <Icone nome="fechar" tamanho={11} />
             </span>
           )}
           {filtros.situacao !== null && (
@@ -366,23 +376,23 @@ const TelaBusca = forwardRef<BuscaRef, Props>(function TelaBusca(
               className="filtro-ativo"
               onClick={() => setFiltros((f) => ({ ...f, situacao: null }))}
             >
-              Situação: {SITUACOES[filtros.situacao]?.nome ?? filtros.situacao} ✕
+              Situação: {SITUACOES[filtros.situacao]?.nome ?? filtros.situacao} <Icone nome="fechar" tamanho={11} />
             </span>
           )}
           {filtros.formato !== null && (
             <span className="filtro-ativo" onClick={() => setFiltros((f) => ({ ...f, formato: null }))}>
-              Formato: {filtros.formato.toUpperCase()} ✕
+              Formato: {filtros.formato.toUpperCase()} <Icone nome="fechar" tamanho={11} />
             </span>
           )}
           {filtros.leitura !== null && (
             <span className="filtro-ativo" onClick={() => setFiltros((f) => ({ ...f, leitura: null }))}>
-              Conteúdo: {LEITURAS[filtros.leitura] ?? filtros.leitura} ✕
+              Conteúdo: {LEITURAS[filtros.leitura] ?? filtros.leitura} <Icone nome="fechar" tamanho={11} />
             </span>
           )}
           {Object.entries(filtros.facetas).flatMap(([faceta, valores]) =>
             valores.map((v) => (
               <span key={faceta + v} className="filtro-ativo" onClick={() => alternarValor(faceta, v)}>
-                {rotuloFaceta(faceta)}: {v} ✕
+                {rotuloFaceta(faceta)}: {v} <Icone nome="fechar" tamanho={11} />
               </span>
             )),
           )}
@@ -476,88 +486,89 @@ const TelaBusca = forwardRef<BuscaRef, Props>(function TelaBusca(
               </p>
             )}
             {resultado.documentos.length > 0 && (
-              <table className="resultados">
-                <tbody ref={lista}>
-                  {resultado.documentos.map((d, i) => {
-                    const { nome, pastas } = separar(d.caminho, d.pasta);
-                    const sit = SITUACOES[d.situacao ?? "sem_esquema"];
-                    return (
-                      <tr
-                        key={d.id}
-                        className={i === selecionado ? "selecionada" : ""}
-                        onClick={() => setSelecionado(i)}
-                        onDoubleClick={() => executar("abrir_documento", d.id)}
-                      >
-                        <td className="nome-resultado">
+              <div className="resultados" ref={lista} role="listbox" aria-label="Documentos encontrados">
+                {resultado.documentos.map((d, i) => {
+                  const { nome, pastas } = separar(d.caminho, d.pasta);
+                  const sit = SITUACOES[d.situacao ?? "sem_esquema"];
+                  return (
+                    <div
+                      key={d.id}
+                      role="option"
+                      aria-selected={i === selecionado}
+                      className={`resultado ${i === selecionado ? "selecionada" : ""}`}
+                      onClick={() => setSelecionado(i)}
+                      onDoubleClick={() => executar("abrir_documento", d.id)}
+                    >
+                      <Icone nome="documento" className="resultado-icone" cheio={i === selecionado} />
+                      <div className="nome-resultado">
+                        <div className="resultado-titulo">
                           <strong>{nome}</strong>
-                          <span className="caminho" title={d.caminho}>
-                            {resultado.acervos[d.pasta] ? `${resultado.acervos[d.pasta]} · ` : ""}
-                            {pastas}
-                          </span>
-                          {d.trecho && (
-                            <div className="trecho">
-                              {d.pagina ? (
-                                <span className="pagina">
-                                  p. {d.pagina}
-                                  {d.paginas_achadas > 1 && ` (+${d.paginas_achadas - 1})`}
-                                </span>
-                              ) : null}
-                              <Trecho texto={d.trecho} />
-                            </div>
-                          )}
-                          <div className="ficha">
-                            {d.ficha
-                              .filter((v) => v.faceta !== "dossie")
-                              .map((v) => (
-                                <span
-                                  key={v.faceta + v.valor}
-                                  className={`valor ${v.origem === "manual" ? "manual" : ""}`}
-                                  title={
-                                    v.faceta === "tipo_documento"
-                                      ? resultado.rotulos.tipos[v.valor] ?? ""
-                                      : ""
-                                  }
-                                >
-                                  <small>{rotuloFaceta(v.faceta)}</small> {v.valor}
-                                </span>
-                              ))}
-                          </div>
-                        </td>
-                        <td>
                           {sit && (
                             <span className={`selo ${sit.classe}`} title={d.motivo ?? ""}>
                               {sit.nome}
                             </span>
                           )}
-                        </td>
-                        <td className="botoes">
-                          <button className="pequeno" onClick={() => executar("abrir_documento", d.id)}>
-                            Abrir
+                        </div>
+                        <span className="caminho" title={d.caminho}>
+                          {resultado.acervos[d.pasta] ? `${resultado.acervos[d.pasta]} · ` : ""}
+                          {pastas}
+                        </span>
+                        {d.trecho && (
+                          <div className="trecho">
+                            {d.pagina ? (
+                              <span className="pagina">
+                                p. {d.pagina}
+                                {d.paginas_achadas > 1 && ` (+${d.paginas_achadas - 1})`}
+                              </span>
+                            ) : null}
+                            <Trecho texto={d.trecho} />
+                          </div>
+                        )}
+                        <div className="ficha">
+                          {d.ficha
+                            .filter((v) => v.faceta !== "dossie")
+                            .map((v) => (
+                              <span
+                                key={v.faceta + v.valor}
+                                className={`valor ${v.origem === "manual" ? "manual" : ""}`}
+                                title={
+                                  v.faceta === "tipo_documento"
+                                    ? resultado.rotulos.tipos[v.valor] ?? ""
+                                    : ""
+                                }
+                              >
+                                <small>{rotuloFaceta(v.faceta)}</small> {v.valor}
+                              </span>
+                            ))}
+                        </div>
+                      </div>
+                      <div className="botoes">
+                        <button className="pequeno" onClick={() => executar("abrir_documento", d.id)}>
+                          <Icone nome="abrir" tamanho={13} /> Abrir
+                        </button>
+                        <button
+                          className="secundario pequeno"
+                          onClick={() => executar("mostrar_na_pasta", d.id)}
+                        >
+                          <Icone nome="pasta" tamanho={13} /> Mostrar na pasta
+                        </button>
+                        <button
+                          className="secundario pequeno"
+                          title="Mostrar o documento na navegação (gaveta, pasta e arquivo)"
+                          onClick={() => onIrPara({ raiz: d.pasta, caminho: d.caminho, documentoId: d.id, pagina: d.pagina })}
+                        >
+                          <Icone nome="ir" tamanho={13} /> Ir para
+                        </button>
+                        {d.situacao && (
+                          <button className="secundario pequeno" onClick={() => onFicha(d.id)}>
+                            <Icone nome="etiqueta" tamanho={13} /> Ficha…
                           </button>
-                          <button
-                            className="secundario pequeno"
-                            onClick={() => executar("mostrar_na_pasta", d.id)}
-                          >
-                            Mostrar na pasta
-                          </button>
-                          <button
-                            className="secundario pequeno"
-                            title="Mostrar o documento na navegação (gaveta, pasta e arquivo)"
-                            onClick={() => onIrPara({ raiz: d.pasta, caminho: d.caminho, documentoId: d.id, pagina: d.pagina })}
-                          >
-                            Ir para
-                          </button>
-                          {d.situacao && (
-                            <button className="secundario pequeno" onClick={() => onFicha(d.id)}>
-                              Ficha…
-                            </button>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             )}
           </div>
         </div>

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { ask } from "@tauri-apps/plugin-dialog";
+import { Icone } from "./Icones";
 
 type TipoFaceta = "lista" | "hierarquica" | "data" | "periodo" | "texto" | "numero" | "cadastro";
 type FacetaCadastro = {
@@ -389,25 +390,58 @@ export default function TelaCadastro({ pasta, onFechar, onSalvo }: Props) {
             <h2>Cadastro do esquema{original ? ` — ${original.acervo}` : ""}</h2>
             <span className="caminho">{pasta}</span>
           </div>
-          <button className="discreto" onClick={fechar}>Fechar</button>
+          {/* Ações no cabeçalho, como nas Configurações do Stitch. Salvar mostra a prévia e pede confirmação. */}
+          <div className="cadastro-topo-acoes">
+            {original && original.copias_anteriores > 0 && !alterado && (
+              <button className="secundario" onClick={desfazerGravacao} title="Volta o esquema para antes da última gravação">
+                <Icone nome="desfazer" tamanho={14} /> Desfazer
+              </button>
+            )}
+            {alterado && (
+              <button className="secundario" onClick={descartar} title="Descartar as alterações que ainda não foram salvas">
+                <Icone nome="desfazer" tamanho={14} /> Descartar alterações
+              </button>
+            )}
+            <button className="secundario" onClick={fechar}>
+              Fechar
+            </button>
+            <button onClick={salvar} disabled={!alterado || ocupado}>
+              <Icone nome="salvar" tamanho={14} /> Salvar alterações…
+            </button>
+          </div>
         </header>
 
-        <nav className="abas">
-          <button className={aba === "facetas" ? "ativa" : ""} onClick={() => setAba("facetas")}>
-            Detalhes ({facetas.length})
-          </button>
-          <button className={aba === "tipos" ? "ativa" : ""} onClick={() => setAba("tipos")}>
-            Tipos de arquivo ({tipos.length})
-          </button>
-          <button className={aba === "abreviacoes" ? "ativa" : ""} onClick={() => setAba("abreviacoes")}>
-            Abreviações ({abreviacoes.length})
-          </button>
+        <div className="cadastro-grade">
+        <nav className="cadastro-categorias" aria-label="Partes do esquema">
+          {(
+            [
+              ["facetas", "etiqueta", "Detalhes", facetas.length],
+              ["tipos", "documento", "Tipos de arquivo", tipos.length],
+              ["abreviacoes", "lupa", "Abreviações", abreviacoes.length],
+            ] as const
+          ).map(([codigo, icone, nome, qtd]) => (
+            <button
+              key={codigo}
+              className={aba === codigo ? "ativa" : ""}
+              aria-current={aba === codigo ? "page" : undefined}
+              onClick={() => setAba(codigo)}
+            >
+              <Icone nome={icone} tamanho={15} cheio={aba === codigo} />
+              <span className="nome">{nome}</span>
+              <span className="qtd">{qtd}</span>
+            </button>
+          ))}
         </nav>
 
         <div className="cadastro-corpo">
           {!original && !erro && <p className="vazio">Lendo o esquema…</p>}
 
           {original && aba === "facetas" && (
+            <section className="secao-cartao">
+            <div className="secao-cabeca">
+              <h3>Detalhes</h3>
+              <p className="dica">As dimensões de classificação dos documentos deste gabinete e os valores de cada lista.</p>
+            </div>
             <div className="facetas-grade">
               <aside className="facetas-lista">
                 <ul>
@@ -458,7 +492,7 @@ export default function TelaCadastro({ pasta, onFechar, onSalvo }: Props) {
                     className="secundario"
                     onClick={() => setNovaFaceta({ nome: "", tipo: "lista" })}
                   >
-                    + Novo detalhe
+                    <Icone nome="mais" tamanho={13} /> Novo detalhe
                   </button>
                 )}
               </aside>
@@ -574,10 +608,16 @@ export default function TelaCadastro({ pasta, onFechar, onSalvo }: Props) {
                 </section>
               )}
             </div>
+            </section>
           )}
 
           {original && aba === "tipos" && (
             <div className="tipos">
+              <section className="secao-cartao">
+              <div className="secao-cabeca">
+                <h3>Tipos de arquivo</h3>
+                <p className="dica">Cada tipo tem a pasta de destino, a data que vale e a validade.</p>
+              </div>
               <div className="titulo-linha">
                 <input
                   className="filtro"
@@ -661,7 +701,9 @@ export default function TelaCadastro({ pasta, onFechar, onSalvo }: Props) {
                   ))}
                 </tbody>
               </table>
+              </section>
 
+              <section className="secao-cartao">
               <h3>Incluir tipo de arquivo</h3>
               <div className="novo-tipo">
                 <input
@@ -685,11 +727,14 @@ export default function TelaCadastro({ pasta, onFechar, onSalvo }: Props) {
               <p className="dica">
                 O código entra no nome dos arquivos: use maiúsculas, números e "-" (sem "_").
               </p>
+              </section>
             </div>
           )}
 
           {original && aba === "abreviacoes" && (
             <div className="abreviacoes">
+              <section className="secao-cartao">
+              <h3>Abreviações</h3>
               <p className="dica">
                 Na busca, digitar um lado também procura o outro: “LC 214” acha “Lei Complementar 214” e
                 vice-versa. Vale para todos os gabinetes. Acentos e maiúsculas não importam.
@@ -743,7 +788,9 @@ export default function TelaCadastro({ pasta, onFechar, onSalvo }: Props) {
                   )}
                 </tbody>
               </table>
+              </section>
 
+              <section className="secao-cartao">
               <h3>Incluir abreviação</h3>
               <div className="novo-tipo">
                 <input
@@ -770,8 +817,10 @@ export default function TelaCadastro({ pasta, onFechar, onSalvo }: Props) {
                   {sugeridasFaltando.map((s) => s.sigla).join(", ")}
                 </p>
               )}
+              </section>
             </div>
           )}
+        </div>
         </div>
 
         <footer className="cadastro-rodape">
@@ -779,19 +828,6 @@ export default function TelaCadastro({ pasta, onFechar, onSalvo }: Props) {
             {erro && <pre className="erro">{erro}</pre>}
             {!erro && mensagem && <span className="ok-texto">{mensagem}</span>}
             {!erro && !mensagem && alterado && <span>Há alterações não salvas.</span>}
-          </div>
-          <div className="acoes">
-            {original && original.copias_anteriores > 0 && !alterado && (
-              <button className="secundario" onClick={desfazerGravacao}>
-                Desfazer última gravação
-              </button>
-            )}
-            <button className="secundario" onClick={descartar} disabled={!alterado}>
-              Descartar alterações
-            </button>
-            <button onClick={salvar} disabled={!alterado || ocupado}>
-              Salvar…
-            </button>
           </div>
         </footer>
       </div>

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { ask } from "@tauri-apps/plugin-dialog";
+import { Icone } from "./Icones";
 
 type Opcao = { valor: string; rotulo: string };
 type FacetaFicha = {
@@ -167,7 +168,15 @@ export default function TelaFicha({ documentoId, onFechar, onSalvo }: Props) {
             <h2>Ficha do documento{ficha ? ` — ${ficha.acervo}` : ""}</h2>
             {ficha && <span className="caminho">{ficha.caminho}</span>}
           </div>
-          <button className="discreto" onClick={fechar}>Fechar</button>
+          {/* Salvar e Cancelar no cabeçalho, como no Stitch. Cancelar descarta (com confirmação) e fecha. */}
+          <div className="cadastro-topo-acoes">
+            <button className="secundario" onClick={fechar} title={alterado ? "Descartar as alterações e fechar" : "Fechar a ficha"}>
+              {alterado ? "Cancelar" : "Fechar"}
+            </button>
+            <button onClick={salvar} disabled={!alterado}>
+              <Icone nome="salvar" tamanho={14} /> Salvar ficha
+            </button>
+          </div>
         </header>
 
         <div className="cadastro-corpo">
@@ -278,11 +287,6 @@ export default function TelaFicha({ documentoId, onFechar, onSalvo }: Props) {
             {erro && <pre className="erro">{erro}</pre>}
             {!erro && mensagem && <span className="ok-texto">{mensagem}</span>}
             {!erro && !mensagem && alterado && <span>Há alterações não salvas.</span>}
-          </div>
-          <div className="acoes">
-            <button onClick={salvar} disabled={!alterado}>
-              Salvar ficha
-            </button>
           </div>
         </footer>
       </div>

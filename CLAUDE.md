@@ -267,6 +267,14 @@ Cada fase só começa quando a anterior está em uso real. **Comece pela Fase 1 
 | Paleta e fontes do projeto no Stitch ("K-Acervo Modern UI Redesign") | Substituem o azul-petróleo e a Segoe UI da linha acima. **Atualizado em 28/12/2026** para o design system "K-Acervo Workspace" (tema Windows 11 / Fluent), que trocou o vinho, a Plus Jakarta Sans e a Source Serif 4 da 1ª versão: azul `#005FB8` como destaque (passar o mouse `#004E98`), fundo `#F3F5F8`, bordas `#E0E4EA`, texto `#181C24`, escolhido com fundo `#EBF3FC`, texto `#00458A` e ícone azul "cheio" e, na área em que está o teclado, contorno azul (sem a barra à esquerda); filtro ligado em pílula azul cheia com texto branco; cantos de 4px em botões, campos e linhas e de 8px nas áreas e cartões, com sombra leve; Inter em todo o texto e nos títulos (sem serifa) e Source Code Pro em caminhos e códigos. As fontes vão dentro do app (pacotes `@fontsource`, licença OFL), sem busca na internet. O restante do layout do Stitch vira tarefas em `TAREFAS-VISUAL.md`; o nome e o logotipo "FileCenter" e as funções de fases futuras não são copiados | Escolha do dono: seguir o design feito no Stitch |
 | Troca de nomes na interface | Acervo → Gabinete, Dossiê → Gaveta, Faceta → Detalhe, Tipo de documento → Tipo de arquivo (ver o Glossário). Nomes internos, catálogo e chaves dos esquemas não mudam | Pedido do dono, alinhado ao vocabulário do projeto no Stitch |
 
+### 29/12/2026
+
+| Tema | Decisão | Motivo |
+| --- | --- | --- |
+| Arranjo da interface diante do Stitch | A Navegar continua com 4 colunas (não as 3 do Stitch), as telas continuam em abas no topo (sem o trilho à esquerda) e a tela de Configurações fica para depois | Escolha do dono (D3, D4 e D5 em `TAREFAS-VISUAL.md`) |
+| Caminho ativo e barra de gabinetes (Navegar) | No topo, depois das abas: "/ Gabinete › Gaveta › pastas", cada trecho clicável; só a gaveta encolhe com "…" e a pasta atual fica sempre inteira. Acima das áreas, a barra "Gabinetes:" com "Todos" e um botão por pasta vigiada (só com 2 ou mais); a escolha fica guardada no computador | Tarefas T1 e T2 do visual do Stitch |
+| Girar e zoom na pré-visualização | Girar (botão ou tecla R) só muda a tela, nunca o arquivo, e volta ao normal ao trocar de documento. O zoom mostra a porcentagem; 100% = página ajustada à largura | Tarefa T8; regra de não alterar arquivos |
+
 ## 9. Em aberto (não decidir sozinho; perguntar ao dono)
 
 - Trocar também os nomes internos (`acervo`, `dossie`, `faceta`, `tipo_documento`) no código, no catálogo e nas chaves dos esquemas, para ficarem iguais aos nomes da interface. Rever antes do uso real nas pastas do OneDrive/Google Drive (enquanto são só pastas de teste, a troca é barata).

@@ -32,6 +32,8 @@ export default function Previa({ documentoId, versaoArquivo, pagina, onAbrir }: 
   const [largura, setLargura] = useState(0);
   const [visiveis, setVisiveis] = useState<Set<number>>(new Set());
   const [atual, setAtual] = useState(1);
+  // Giro só na tela, em graus (0, 90, 180, 270): o arquivo não é alterado.
+  const [giro, setGiro] = useState(0);
   const rolagem = useRef<HTMLDivElement>(null);
   const paginasRef = useRef<(HTMLDivElement | null)[]>([]);
   const irPara = useRef<number | null>(null);
@@ -49,6 +51,7 @@ export default function Previa({ documentoId, versaoArquivo, pagina, onAbrir }: 
     setVisiveis(new Set());
     paginasRef.current = [];
     setAtual(pagina ?? 1);
+    setGiro(0);
     irPara.current = pagina;
     const t = setTimeout(() => carregar(false), 120);
     return () => clearTimeout(t);
@@ -93,7 +96,7 @@ export default function Previa({ documentoId, versaoArquivo, pagina, onAbrir }: 
     );
     paginasRef.current.forEach((p) => p && obs.observe(p));
     return () => obs.disconnect();
-  }, [info, largura, zoom]);
+  }, [info, largura, zoom, giro]);
 
   function rolarAte(n: number) {
     const el = paginasRef.current[n - 1];
@@ -130,8 +133,19 @@ export default function Previa({ documentoId, versaoArquivo, pagina, onAbrir }: 
     irPara.current = manter;
   }
 
+  function girar() {
+    irPara.current = atual;
+    setGiro((g) => (g + 90) % 360);
+  }
+
   function teclas(e: React.KeyboardEvent) {
-    if (!info || info.tipo !== "pdf") return;
+    if (!info) return;
+    if (e.key.toLowerCase() === "r" && !e.ctrlKey && !e.altKey) {
+      e.preventDefault();
+      girar();
+      return;
+    }
+    if (info.tipo !== "pdf") return;
     if (e.key === "PageDown" || (e.key === "ArrowRight" && e.ctrlKey)) {
       e.preventDefault();
       rolarAte(Math.min(info.paginas, atual + 1));
@@ -182,6 +196,7 @@ export default function Previa({ documentoId, versaoArquivo, pagina, onAbrir }: 
           <span className="previa-pagina">
             <span className="rotulo-estreito">Página </span>
             <input
+              aria-label="Página"
               type="number"
               min={1}
               max={info.paginas}
@@ -190,23 +205,32 @@ export default function Previa({ documentoId, versaoArquivo, pagina, onAbrir }: 
                 const n = Math.min(info.paginas, Math.max(1, Number(e.target.value) || 1));
                 rolarAte(n);
               }}
-            />{" "}
-            de {info.paginas}
+            />
+            <span className="previa-total">/ {info.paginas}</span>
           </span>
         )}
         <span className="previa-zoom">
           <button className="pequeno" onClick={onAbrir} title="Abrir no programa padrão" aria-label="Abrir">
             <Icone nome="abrir" tamanho={14} /> <span className="rotulo-estreito">Abrir</span>
           </button>
+          <button
+            className="secundario pequeno"
+            onClick={girar}
+            title="Girar a página (R). Só na tela: o arquivo não é alterado"
+            aria-label="Girar a página"
+          >
+            <Icone nome="girar" tamanho={14} />
+          </button>
+          <span className="previa-separador" aria-hidden="true" />
           <button className="secundario pequeno" onClick={() => mudarZoom(-1)} title="Diminuir (−)" aria-label="Diminuir">
             <Icone nome="menos" tamanho={14} />
           </button>
           <button
-            className="secundario pequeno"
+            className="discreto pequeno previa-porcentagem"
             onClick={() => ((irPara.current = atual), setZoom(1))}
-            title="Ajustar à largura"
+            title="100% = página ajustada à largura. Clique para voltar a 100%"
           >
-            {zoom === 1 ? "Largura" : `${Math.round(zoom * 100)}%`}
+            {Math.round(zoom * 100)}%
           </button>
           <button className="secundario pequeno" onClick={() => mudarZoom(1)} title="Aumentar (+)" aria-label="Aumentar">
             <Icone nome="mais" tamanho={14} />
@@ -217,13 +241,20 @@ export default function Previa({ documentoId, versaoArquivo, pagina, onAbrir }: 
         {info.tipo === "imagem" ? (
           <img
             className="previa-imagem"
-            style={{ width: zoom === 1 ? undefined : `${larguraPagina}px`, maxWidth: zoom === 1 ? "100%" : "none" }}
+            style={{
+              width: zoom === 1 ? undefined : `${larguraPagina}px`,
+              maxWidth: zoom === 1 ? "100%" : "none",
+              transform: giro ? `rotate(${giro}deg)` : undefined,
+            }}
             src={`${BASE}/arquivo?doc=${documentoId}&v=${v}${nuvem}`}
             alt=""
             onError={() => setErro("Não foi possível mostrar esta imagem.")}
           />
         ) : (
-          info.tamanhos.map(([w, h], i) => {
+          info.tamanhos.map(([w0, h0], i) => {
+            // Girada de lado (90° ou 270°): a folha troca largura por altura.
+            const deLado = giro % 180 !== 0;
+            const [w, h] = deLado ? [h0, w0] : [w0, h0];
             const altura = Math.round((larguraPagina * h) / w);
             return (
               <div
@@ -237,7 +268,17 @@ export default function Previa({ documentoId, versaoArquivo, pagina, onAbrir }: 
               >
                 {largura > 0 && visiveis.has(i + 1) ? (
                   <img
-                    src={`${BASE}/pagina?doc=${documentoId}&p=${i + 1}&w=${pixels}&v=${v}${nuvem}`}
+                    className={giro ? "girada" : undefined}
+                    style={
+                      giro
+                        ? {
+                            width: deLado ? altura : larguraPagina,
+                            height: deLado ? larguraPagina : altura,
+                            transform: `translate(-50%, -50%) rotate(${giro}deg)`,
+                          }
+                        : undefined
+                    }
+                    src={`${BASE}/pagina?doc=${documentoId}&p=${i + 1}&w=${deLado ? Math.min(3000, Math.ceil((pixels * h) / w / 200) * 200) : pixels}&v=${v}${nuvem}`}
                     alt={`Página ${i + 1}`}
                     loading="lazy"
                     draggable={false}

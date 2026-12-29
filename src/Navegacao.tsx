@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { ask } from "@tauri-apps/plugin-dialog";
 import Previa from "./Previa";
@@ -75,6 +76,8 @@ function resumoArquivo(a: Arquivo): string {
 }
 
 const CHAVE_SOMENTE_PDF = "kacervo.navegacao.somente_pdf";
+/** Gabinete escolhido na barra de gabinetes (a pasta vigiada; vazio = todos). */
+const CHAVE_GABINETE = "kacervo.navegacao.gabinete";
 
 const ICONES_LEITURA: Record<string, NomeIcone> = {
   lido: "documento",
@@ -141,6 +144,8 @@ type Props = {
   onVisoesMudaram: () => void;
   onFicha: (id: number) => void;
   onErro: (e: string) => void;
+  /** Lugar no topo da janela onde aparece o caminho ativo (Gabinete › Gaveta › pasta). */
+  slotCaminho?: HTMLElement | null;
 };
 
 export default function Navegacao({
@@ -151,6 +156,7 @@ export default function Navegacao({
   onVisoesMudaram,
   onFicha,
   onErro,
+  slotCaminho,
 }: Props) {
   const [raizes, setRaizes] = useState<Raiz[]>([]);
   const [rotulos, setRotulos] = useState<Record<string, Rotulos | null>>({});
@@ -164,6 +170,7 @@ export default function Navegacao({
   const [filtroPasta, setFiltroPasta] = useState("");
   const [filtroArquivo, setFiltroArquivo] = useState("");
   const [somentePdf, setSomentePdf] = useState(() => localStorage.getItem(CHAVE_SOMENTE_PDF) === "1");
+  const [gabinete, setGabinete] = useState(() => localStorage.getItem(CHAVE_GABINETE) ?? "");
   const [foco, setFoco] = useState<string | null>(null); // caminho mostrado no rodapé
   const [aba, setAba] = useState<"previa" | "detalhes">(() =>
     localStorage.getItem(CHAVE_ABA) === "detalhes" ? "detalhes" : "previa",
@@ -408,7 +415,9 @@ export default function Navegacao({
   type ItemDossie = { raiz: Raiz; entrada: Entrada | null; grupo: string | null };
   const itensDossie: ItemDossie[] = useMemo(() => {
     const itens: ItemDossie[] = [];
+    const algum = raizes.some((r) => r.pasta === gabinete);
     for (const r of raizes) {
+      if (algum && r.pasta !== gabinete) continue;
       itens.push({ raiz: r, entrada: null, grupo: null });
       let grupoAnterior = "";
       for (const e of r.dossies) {
@@ -420,7 +429,7 @@ export default function Navegacao({
       }
     }
     return itens;
-  }, [raizes, filtroDossie]);
+  }, [raizes, filtroDossie, gabinete]);
 
   // Árvore de pastas, achatada na ordem da tela.
   type ItemPasta = { entrada: Entrada; nivel: number };
@@ -541,6 +550,62 @@ export default function Navegacao({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dossie, pasta, arquivoSel, visaoSel]);
 
+  // Barra de gabinetes: escolher um mostra só as gavetas dele (a escolha fica guardada).
+  const gabineteValido = raizes.some((r) => r.pasta === gabinete);
+  function escolherGabinete(p: string) {
+    setGabinete(p);
+    localStorage.setItem(CHAVE_GABINETE, p);
+    setFiltroDossie("");
+    if (p && dossie?.raiz !== p && visaoSel === null) escolherDossie(p, p);
+  }
+
+  // Caminho ativo no topo da janela: Gabinete › Gaveta › pastas, cada trecho clicável.
+  type Trecho = { nome: string; titulo?: string; classe?: string; acao?: () => void };
+  const trechos: Trecho[] = [];
+  if (visao) {
+    trechos.push({ nome: "Visões" }, { nome: visao.nome, classe: "longo" });
+  } else if (dossie) {
+    const { raiz, caminho: cg } = dossie;
+    const sep = separador(raiz);
+    trechos.push({ nome: nomeAcervo(raiz), titulo: raiz, acao: () => escolherDossie(raiz, raiz) });
+    if (cg !== raiz)
+      trechos.push({ nome: cg.slice(pai(cg).length + 1) || cg, titulo: cg, classe: "longo", acao: () => escolherPasta(cg) });
+    if (pasta && pasta.startsWith(cg + sep)) {
+      let atual = cg;
+      for (const parte of pasta.slice(cg.length + 1).split(sep)) {
+        atual = atual + sep + parte;
+        const destinoTrecho = atual;
+        trechos.push({ nome: parte, titulo: destinoTrecho, acao: () => escolherPasta(destinoTrecho) });
+      }
+    }
+  }
+  const caminhoAtivo =
+    slotCaminho && trechos.length > 0
+      ? createPortal(
+          <nav className="caminho-ativo" aria-label="Caminho ativo">
+            <span className="caminho-barra" aria-hidden="true">
+              /
+            </span>
+            {trechos.map((t, i) => {
+              const classe = `caminho-trecho ${t.classe ?? ""} ${i === trechos.length - 1 ? "atual" : ""}`;
+              return (
+                <Fragment key={i}>
+                  {i > 0 && <Icone nome="setaDireita" tamanho={12} className="caminho-seta" />}
+                  {t.acao ? (
+                    <button type="button" className={classe} title={t.titulo} onClick={t.acao}>
+                      {t.nome}
+                    </button>
+                  ) : (
+                    <span className={classe}>{t.nome}</span>
+                  )}
+                </Fragment>
+              );
+            })}
+          </nav>,
+          slotCaminho,
+        )
+      : null;
+
   if (raizes.length === 0) {
     return (
       <section className="cartao">
@@ -573,6 +638,30 @@ export default function Navegacao({
 
   return (
     <section className="navegacao">
+      {caminhoAtivo}
+      {raizes.length > 1 && (
+        <div className="barra-gabinetes" role="toolbar" aria-label="Gabinetes">
+          <span className="barra-gabinetes-rotulo">Gabinetes:</span>
+          {[
+            { pasta: "", nome: "Todos" },
+            ...raizes.map((r) => ({ pasta: r.pasta, nome: r.acervo ?? nomeAcervo(r.pasta) })),
+          ].map((g) => {
+            const ligado = g.pasta ? gabinete === g.pasta : !gabineteValido;
+            return (
+              <button
+                key={g.pasta || "todos"}
+                className={`chip ${ligado ? "ligado" : ""}`}
+                aria-pressed={ligado}
+                title={g.pasta || "Mostrar as gavetas de todos os gabinetes"}
+                onClick={() => escolherGabinete(g.pasta)}
+              >
+                {ligado && <Icone nome="certo" tamanho={12} />}
+                {g.nome}
+              </button>
+            );
+          })}
+        </div>
+      )}
       <div className="nav-areas" ref={medirAreas} style={{ gridTemplateColumns: colunas }}>
         {/* 1. Dossiês */}
         <div className="nav-area">
