@@ -31,16 +31,18 @@ O K-Acervo é um aplicativo para Windows que cataloga, classifica, renomeia e en
 
 ## 2. Glossário (vocabulário fixo)
 
-Na interface: nomes completos. No código e nas configurações: sem acento e em minúsculas (`acervo`, `esquema`, `dossie`, `pasta`, `documento`, `ficha`, `faceta`, `tipo_documento`, `modelo_pastas`, `regra_nome`, `caixa_entrada`, `visao`, `vinculo`, `painel`, `catalogo`).
+Na interface: nomes completos. No código e nas configurações: sem acento e em minúsculas (`gabinete`, `esquema`, `gaveta`, `pasta`, `documento`, `ficha`, `detalhe`, `tipo_arquivo`, `modelo_pastas`, `regra_nome`, `caixa_entrada`, `visao`, `vinculo`, `painel`, `catalogo`).
 
-**Troca de nomes (28/12/2026):** na interface e nas mensagens, quatro termos mudaram. Os nomes internos (código, catálogo e chaves dos arquivos `k-acervo.esquema.toml`) continuam os antigos, para não quebrar os esquemas que já estão nas pastas. No restante deste arquivo, os termos antigos valem como sinônimos dos novos.
+**Troca de nomes (interface em 28/12/2026; nomes internos em 29/12/2026, versão 0.18.0):** quatro termos mudaram, na interface, no código, no catálogo e nas chaves dos arquivos `k-acervo.esquema.toml`. No restante deste arquivo, os termos antigos valem como sinônimos dos novos.
 
-| Na interface (novo) | Antes | Nome interno (não muda) |
-| --- | --- | --- |
-| Gabinete | Acervo | `acervo` |
-| Gaveta | Dossiê | `dossie` |
-| Detalhe | Faceta | `faceta` |
-| Tipo de arquivo | Tipo de documento | `tipo_documento` |
+| Na interface | Nome interno | Antes | Nome interno antigo |
+| --- | --- | --- | --- |
+| Gabinete | `gabinete` | Acervo | `acervo` |
+| Gaveta | `gaveta` | Dossiê | `dossie` |
+| Detalhe | `detalhe` | Faceta | `faceta` |
+| Tipo de arquivo | `tipo_arquivo` | Tipo de documento | `tipo_documento` |
+
+No esquema Clientes PJ, dois códigos de detalhe mudaram junto, porque colidiam com os nomes novos: `tipo_arquivo` (GUIA, RECIBO…) passou a `documento`, e `detalhe` (conta, banco, colaborador) passou a `anotacoes`. **Atenção:** `tipo_arquivo` significa coisas diferentes num esquema antigo e num atual.
 
 Atenção ao gênero: "a gaveta" (antes "o dossiê") e "o detalhe" (antes "a faceta").
 
@@ -136,7 +138,7 @@ Resumo da norma:
 - Árvore do dossiê: `00_PERMANENTE\01_CADASTRO…05_ALVARAS-LICENCAS`, `10_CONTABIL\AAAA`, `20_FISCAL\AAAA\AAAA-MM`, `30_DP_FOLHA\AAAA\AAAA-MM` e `Colaboradores\NOME - CPF final`, `40_BANCOS\BANCO - CONTA\AAAA`, `60_FISCO_CERTIDOES`, `80_ATENDIMENTO`, `_LEGADO` (intocado).
 - Regra de nome: `AAAA-MM_CODIGO_DOCUMENTO_TIPO[_DETALHE][_vN].ext` (anuais: `AAAA_CODIGO_…`). Ex.: `2026-11_0123_DAS_GUIA.pdf`, `2026_0123_ECD_RECIBO.pdf`. Certificado A1: `0123_CERTIFICADO-A1_VAL-AAAA-MM.pfx`.
 - DOCUMENTO (o **tipo de documento** do K-Acervo) é uma lista fechada, e cada código tem um destino. Os parcelamentos dependem do TIPO: GUIA vai para 20_FISCAL; os demais, para 60_FISCO_CERTIDOES.
-- TIPO (detalhe **Documento**, código `tipo_arquivo`; antes "Tipo do arquivo"): RECEB, TRAB, APUR, GUIA, DECL, RECIBO. A parte `_DETALHE` do nome é o detalhe **Anotações** (código `detalhe`).
+- TIPO (detalhe **Documento**, código `documento`; antes "Tipo do arquivo"): RECEB, TRAB, APUR, GUIA, DECL, RECIBO. A parte `_DETALHE` do nome é o detalhe **Anotações** (código `anotacoes`).
 - Exceções à regra de nome: `_LEGADO`, XML de nota fiscal (subpastas `NFE`, `NFSE-EMITIDA`, `NFSE-TOMADA`), dossiês `##`.
 
 ### Esquema Biblioteca técnica
@@ -274,11 +276,10 @@ Cada fase só começa quando a anterior está em uso real. **Comece pela Fase 1 
 | Arranjo da interface diante do Stitch | A Navegar continua com 4 colunas (não as 3 do Stitch), as telas continuam em abas no topo (sem o trilho à esquerda) e a tela de Configurações fica para depois | Escolha do dono (D3, D4 e D5 em `TAREFAS-VISUAL.md`) |
 | Caminho ativo e barra de gabinetes (Navegar) | No topo, depois das abas: "/ Gabinete › Gaveta › pastas", cada trecho clicável; só a gaveta encolhe com "…" e a pasta atual fica sempre inteira. Acima das áreas, a barra "Gabinetes:" com "Todos" e um botão por pasta vigiada (só com 2 ou mais); a escolha fica guardada no computador | Tarefas T1 e T2 do visual do Stitch |
 | Girar e zoom na pré-visualização | Girar (botão ou tecla R) só muda a tela, nunca o arquivo, e volta ao normal ao trocar de documento. O zoom mostra a porcentagem; 100% = página ajustada à largura | Tarefa T8; regra de não alterar arquivos |
+| Fase 1 concluída | Versão 0.17.0 conferida pelo dono no Windows; lista de detalhes de cada esquema revisada; **uso nas pastas reais autorizado** pelo dono. Os testes do código continuam só em pastas de teste | Critério de pronto da Fase 1 |
+| Nomes internos | Trocados na versão 0.18.0 (ver o Glossário). O catálogo é migrado ao abrir, com uma cópia antes (`catalogo.antes-da-migracao-7.db`, na pasta de dados do app). Esquemas com os nomes antigos continuam aceitos (`src-tauri/src/nomes_antigos.rs`); o arquivo só é regravado quando a pessoa salva o Cadastro do esquema. Versões anteriores à 0.18.0 não leem um esquema já regravado: atualizar todos os computadores antes | Escolha do dono, antes do uso real |
 
 ## 9. Em aberto (não decidir sozinho; perguntar ao dono)
-
-- Trocar também os nomes internos (`acervo`, `dossie`, `faceta`, `tipo_documento`) no código, no catálogo e nas chaves dos esquemas, para ficarem iguais aos nomes da interface. Rever antes do uso real nas pastas do OneDrive/Google Drive (enquanto são só pastas de teste, a troca é barata).
-- Revisão, pelo dono, da lista padrão de detalhes de cada esquema (modelos em `src-tauri/esquemas`).
 
 - Validade de alerta de cada tipo de documento do esquema Clientes PJ (ex.: cartão CNPJ).
 - Padrão de nome do acervo Clientes PF / IRPF.

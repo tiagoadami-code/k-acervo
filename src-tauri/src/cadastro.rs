@@ -1,4 +1,4 @@
-//! Cadastro do esquema: lê as facetas e os tipos de documento para a tela e grava as
+//! Cadastro do esquema: lê os detalhes e os tipos de arquivo para a tela e grava as
 //! alterações de volta no arquivo `k-acervo.esquema.toml`.
 //!
 //! A gravação edita o arquivo no lugar (biblioteca `toml_edit`): comentários, ordem e formato
@@ -9,7 +9,7 @@
 //!
 //! Nenhum documento é movido ou renomeado: só a classificação (ficha e situação) muda.
 
-use crate::esquema::{ARQUIVO_ESQUEMA, Esquema, EsquemaCompilado, TipoFaceta, normalizar};
+use crate::esquema::{ARQUIVO_ESQUEMA, Esquema, EsquemaCompilado, TipoDetalhe, normalizar};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -22,10 +22,10 @@ const SUFIXO_ANTES_DE_DESFAZER: &str = ".antes-de-desfazer.toml";
 const SUFIXO_RESTAURADA: &str = ".restaurada";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct FacetaCadastro {
+pub struct DetalheCadastro {
     pub codigo: String,
     pub nome: String,
-    pub tipo: TipoFaceta,
+    pub tipo: TipoDetalhe,
     #[serde(default)]
     pub valores: Vec<String>,
     #[serde(default)]
@@ -53,7 +53,7 @@ pub struct TipoCadastro {
     #[serde(default)]
     pub descricao: String,
     pub destinos: Vec<DestinoCadastro>,
-    /// Faceta que recebe a data do nome. Vazio = padrão (competência).
+    /// Detalhe que recebe a data do nome. Vazio = padrão (competência).
     #[serde(default)]
     pub data_que_vale: String,
     #[serde(default)]
@@ -81,15 +81,15 @@ fn abreviacoes_sugeridas() -> Vec<AbreviacaoCadastro> {
 /// O que a tela recebe.
 #[derive(Debug, Clone, Serialize)]
 pub struct Cadastro {
-    pub acervo: String,
+    pub gabinete: String,
     /// Hash do texto lido: a gravação só acontece se o arquivo ainda estiver assim.
     pub versao: String,
-    pub facetas: Vec<FacetaCadastro>,
+    pub detalhes: Vec<DetalheCadastro>,
     pub tipos: Vec<TipoCadastro>,
     pub abreviacoes: Vec<AbreviacaoCadastro>,
     /// Abreviações dos modelos, para incluir com um clique.
     pub sugeridas: Vec<AbreviacaoCadastro>,
-    /// Documentos por faceta e valor (faceta → valor → quantidade).
+    /// Documentos por detalhe e valor (detalhe → valor → quantidade).
     pub uso: BTreeMap<String, BTreeMap<String, i64>>,
     /// Quantas cópias anteriores há para desfazer.
     pub copias_anteriores: usize,
@@ -98,13 +98,13 @@ pub struct Cadastro {
 /// O que a tela envia para gravar.
 #[derive(Debug, Clone, Deserialize)]
 pub struct CadastroEditado {
-    pub facetas: Vec<FacetaCadastro>,
+    pub detalhes: Vec<DetalheCadastro>,
     pub tipos: Vec<TipoCadastro>,
     #[serde(default)]
     pub abreviacoes: Vec<AbreviacaoCadastro>,
 }
 
-type Lido = (String, Vec<FacetaCadastro>, Vec<TipoCadastro>, Vec<AbreviacaoCadastro>);
+type Lido = (String, Vec<DetalheCadastro>, Vec<TipoCadastro>, Vec<AbreviacaoCadastro>);
 
 pub fn versao_do_texto(texto: &str) -> String {
     let h = Sha256::digest(texto.as_bytes());
@@ -119,17 +119,17 @@ fn ler_arquivo(raiz: &Path) -> Result<String, String> {
     })
 }
 
-/// Facetas e tipos de documento do texto do esquema, como a tela os mostra.
+/// Detalhes e tipos de arquivo do texto do esquema, como a tela os mostra.
 pub fn ler(texto: &str) -> Result<Lido, String> {
     let compilado = EsquemaCompilado::de_texto(texto)?;
     let e: &Esquema = &compilado.esquema;
-    let nome_faceta = |c: &str| {
-        e.facetas.iter().find(|f| f.codigo == c).map(|f| f.nome.clone()).unwrap_or(c.to_string())
+    let nome_detalhe = |c: &str| {
+        e.detalhes.iter().find(|f| f.codigo == c).map(|f| f.nome.clone()).unwrap_or(c.to_string())
     };
-    let facetas = e
-        .facetas
+    let detalhes = e
+        .detalhes
         .iter()
-        .map(|f| FacetaCadastro {
+        .map(|f| DetalheCadastro {
             codigo: f.codigo.clone(),
             nome: f.nome.clone(),
             tipo: f.tipo,
@@ -154,7 +154,7 @@ pub fn ler(texto: &str) -> Result<Lido, String> {
                 condicao: d
                     .quando
                     .iter()
-                    .map(|(f, v)| format!("{} = {v}", nome_faceta(f)))
+                    .map(|(f, v)| format!("{} = {v}", nome_detalhe(f)))
                     .collect::<Vec<_>>()
                     .join(" e "),
             }));
@@ -173,17 +173,17 @@ pub fn ler(texto: &str) -> Result<Lido, String> {
         .iter()
         .map(|(sigla, significado)| AbreviacaoCadastro { sigla: sigla.clone(), significado: significado.clone() })
         .collect();
-    Ok((e.acervo.nome.clone(), facetas, tipos, abreviacoes))
+    Ok((e.gabinete.nome.clone(), detalhes, tipos, abreviacoes))
 }
 
-/// Lê o cadastro da pasta do acervo (sem a contagem de uso, que vem do catálogo).
+/// Lê o cadastro da pasta do gabinete (sem a contagem de uso, que vem do catálogo).
 pub fn ler_da_pasta(raiz: &Path, copias: &Path) -> Result<Cadastro, String> {
     let texto = ler_arquivo(raiz)?;
-    let (acervo, facetas, tipos, abreviacoes) = ler(&texto)?;
+    let (gabinete, detalhes, tipos, abreviacoes) = ler(&texto)?;
     Ok(Cadastro {
-        acervo,
+        gabinete,
         versao: versao_do_texto(&texto),
-        facetas,
+        detalhes,
         tipos,
         abreviacoes,
         sugeridas: abreviacoes_sugeridas(),
@@ -199,30 +199,31 @@ pub fn ler_da_pasta(raiz: &Path, copias: &Path) -> Result<Cadastro, String> {
 /// Aplica o cadastro editado ao texto do esquema. Devolve o texto novo e a lista de mudanças
 /// (vazia se nada mudou). O texto novo já foi validado.
 pub fn aplicar(texto: &str, novo: &CadastroEditado) -> Result<(String, Vec<String>), String> {
-    let (_, facetas_antes, tipos_antes, abreviacoes_antes) = ler(texto)?;
+    let (_, detalhes_antes, tipos_antes, abreviacoes_antes) = ler(texto)?;
+    let atualizado = crate::nomes_antigos::atualizar(texto)?;
     let mut doc: DocumentMut =
-        texto.parse().map_err(|e| format!("Erro no arquivo de esquema: {e}"))?;
+        atualizado.parse().map_err(|e| format!("Erro no arquivo de esquema: {e}"))?;
     let mut mudancas: Vec<String> = Vec::new();
     let mut erros: Vec<String> = Vec::new();
 
-    conferir_facetas(&novo.facetas, &mut erros);
+    conferir_detalhes(&novo.detalhes, &mut erros);
     conferir_tipos(&novo.tipos, &mut erros);
     conferir_abreviacoes(&novo.abreviacoes, &mut erros);
     if !erros.is_empty() {
         return Err(format!("Corrija antes de salvar:\n- {}", erros.join("\n- ")));
     }
 
-    // ---- Facetas ----
-    for antes in &facetas_antes {
-        if !novo.facetas.iter().any(|f| f.codigo == antes.codigo) {
-            remover_tabela(&mut doc, "faceta", &antes.codigo);
+    // ---- Detalhes ----
+    for antes in &detalhes_antes {
+        if !novo.detalhes.iter().any(|f| f.codigo == antes.codigo) {
+            remover_tabela(&mut doc, "detalhe", &antes.codigo);
             mudancas.push(format!("Detalhe excluído: {}", antes.nome));
         }
     }
-    for f in &novo.facetas {
-        match facetas_antes.iter().find(|a| a.codigo == f.codigo) {
+    for f in &novo.detalhes {
+        match detalhes_antes.iter().find(|a| a.codigo == f.codigo) {
             None => {
-                adicionar_tabela(&mut doc, "faceta", tabela_faceta(f));
+                adicionar_tabela(&mut doc, "detalhe", tabela_detalhe(f));
                 mudancas.push(format!("Detalhe novo: {}", f.nome));
             }
             Some(antes) if antes != f => {
@@ -232,7 +233,7 @@ pub fn aplicar(texto: &str, novo: &CadastroEditado) -> Result<(String, Vec<Strin
                         antes.nome
                     ));
                 }
-                let t = tabela_mut(&mut doc, "faceta", &f.codigo)?;
+                let t = tabela_mut(&mut doc, "detalhe", &f.codigo)?;
                 let rotulo = &antes.nome;
                 if antes.nome != f.nome {
                     definir(t, "nome", Some(f.nome.as_str().into()));
@@ -284,21 +285,21 @@ pub fn aplicar(texto: &str, novo: &CadastroEditado) -> Result<(String, Vec<Strin
         }
     }
 
-    // ---- Tipos de documento ----
+    // ---- Tipos de arquivo ----
     for antes in &tipos_antes {
         if !novo.tipos.iter().any(|t| t.codigo == antes.codigo) {
-            remover_tabela(&mut doc, "tipo_documento", &antes.codigo);
+            remover_tabela(&mut doc, "tipo_arquivo", &antes.codigo);
             mudancas.push(format!("Tipo de arquivo excluído: {} ({})", antes.codigo, antes.nome));
         }
     }
     for t in &novo.tipos {
         match tipos_antes.iter().find(|a| a.codigo == t.codigo) {
             None => {
-                adicionar_tabela(&mut doc, "tipo_documento", tabela_tipo(t));
+                adicionar_tabela(&mut doc, "tipo_arquivo", tabela_tipo(t));
                 mudancas.push(format!("Tipo de arquivo novo: {} ({})", t.codigo, t.nome));
             }
             Some(antes) if antes != t => {
-                let tabela = tabela_mut(&mut doc, "tipo_documento", &t.codigo)?;
+                let tabela = tabela_mut(&mut doc, "tipo_arquivo", &t.codigo)?;
                 let rotulo = &t.codigo;
                 if antes.nome != t.nome {
                     definir(tabela, "nome", Some(t.nome.as_str().into()));
@@ -388,15 +389,18 @@ pub fn aplicar(texto: &str, novo: &CadastroEditado) -> Result<(String, Vec<Strin
     if mudancas.is_empty() {
         novo_texto = texto.to_string();
     } else {
+        if atualizado != texto {
+            mudancas.push("Arquivo de esquema: nomes das chaves atualizados (ex.: faceta → detalhe)".into());
+        }
         EsquemaCompilado::de_texto(&novo_texto)
             .map_err(|e| format!("As alterações deixariam o esquema com erro.\n{e}"))?;
     }
     Ok((novo_texto, mudancas))
 }
 
-fn conferir_facetas(facetas: &[FacetaCadastro], erros: &mut Vec<String>) {
+fn conferir_detalhes(detalhes: &[DetalheCadastro], erros: &mut Vec<String>) {
     let mut vistos: Vec<&str> = Vec::new();
-    for f in facetas {
+    for f in detalhes {
         let codigo_ok = !f.codigo.is_empty()
             && f.codigo.chars().next().is_some_and(|c| c.is_ascii_lowercase())
             && f.codigo.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
@@ -591,7 +595,7 @@ fn adicionar_tabela(doc: &mut DocumentMut, nome: &str, mut t: Table) {
     }
 }
 
-fn tabela_faceta(f: &FacetaCadastro) -> Table {
+fn tabela_detalhe(f: &DetalheCadastro) -> Table {
     let mut t = Table::new();
     t.insert("codigo", f.codigo.as_str().into());
     t.insert("nome", f.nome.as_str().into());
@@ -637,7 +641,7 @@ fn tabela_tipo(tp: &TipoCadastro) -> Table {
 // Gravar, com cópia do anterior, e desfazer
 // ------------------------------------------------------------------------------------------
 
-/// Começo do nome das cópias de um acervo (a pasta raiz vira um código curto).
+/// Começo do nome das cópias de um gabinete (a pasta raiz vira um código curto).
 fn prefixo_copias(raiz: &Path) -> String {
     let h = Sha256::digest(raiz.to_string_lossy().as_bytes());
     h.iter().take(6).map(|b| format!("{b:02x}")).collect()
@@ -732,8 +736,8 @@ mod testes {
 
     fn editado(texto: &str) -> CadastroEditado {
         let texto = &texto.replace("\r\n", "\n");
-        let (_, facetas, tipos, abreviacoes) = ler(texto).unwrap();
-        CadastroEditado { facetas, tipos, abreviacoes }
+        let (_, detalhes, tipos, abreviacoes) = ler(texto).unwrap();
+        CadastroEditado { detalhes, tipos, abreviacoes }
     }
 
     #[test]
@@ -772,16 +776,16 @@ mod testes {
     fn marca_manter_ordem() {
         let texto = &lf(MODELOS[1].2);
         let mut e = editado(texto);
-        let f = e.facetas.iter_mut().find(|f| f.codigo == "situacao").unwrap();
+        let f = e.detalhes.iter_mut().find(|f| f.codigo == "situacao").unwrap();
         assert!(!f.manter_ordem);
         f.manter_ordem = true;
         let (novo, mudancas) = aplicar(texto, &e).unwrap();
         assert_eq!(mudancas, ["Detalhe Situação: valores na ordem da lista"]);
         let c = EsquemaCompilado::de_texto(&novo).unwrap();
-        assert!(c.esquema.facetas.iter().find(|f| f.codigo == "situacao").unwrap().manter_ordem);
+        assert!(c.esquema.detalhes.iter().find(|f| f.codigo == "situacao").unwrap().manter_ordem);
         // Desmarcar tira a chave do arquivo.
         let mut e = editado(&novo);
-        e.facetas.iter_mut().find(|f| f.codigo == "situacao").unwrap().manter_ordem = false;
+        e.detalhes.iter_mut().find(|f| f.codigo == "situacao").unwrap().manter_ordem = false;
         let (de_volta, _) = aplicar(&novo, &e).unwrap();
         assert_eq!(&de_volta, texto);
     }
@@ -799,7 +803,7 @@ mod testes {
     fn mantem_quebras_de_linha_do_windows() {
         let texto = MODELOS[1].2.replace("\r\n", "\n").replace('\n', "\r\n");
         let mut e = editado(&texto);
-        e.facetas[0].valores = vec!["Tributário".into(), "Societário".into()];
+        e.detalhes[0].valores = vec!["Tributário".into(), "Societário".into()];
         let (novo, mudancas) = aplicar(&texto, &e).unwrap();
         assert_eq!(mudancas.len(), 1);
         assert!(!novo.replace("\r\n", "").contains('\n'), "só CRLF");
@@ -810,10 +814,10 @@ mod testes {
     fn edita_valores_e_nomes_mantendo_comentarios() {
         let texto = &lf(MODELOS[0].2);
         let mut e = editado(texto);
-        let especie = e.facetas.iter_mut().find(|f| f.codigo == "especie").unwrap();
+        let especie = e.detalhes.iter_mut().find(|f| f.codigo == "especie").unwrap();
         especie.valores = vec!["Federal".into(), "Estadual".into(), "Municipal".into()];
-        let tipo_arquivo = e.facetas.iter_mut().find(|f| f.codigo == "tipo_arquivo").unwrap();
-        tipo_arquivo.nome = "Tipo".into();
+        let documento = e.detalhes.iter_mut().find(|f| f.codigo == "documento").unwrap();
+        documento.nome = "Tipo".into();
         let cnpj = e.tipos.iter_mut().find(|t| t.codigo == "CNPJ").unwrap();
         cnpj.validade = "90 dias".into();
 
@@ -822,8 +826,8 @@ mod testes {
         assert!(novo.contains(r#"valores = ["Federal", "Estadual", "Municipal"]"#));
         assert!(novo.contains("# A definir na tela de cadastro"), "comentário mantido");
         assert!(novo.contains("padrao_pasta = \"{codigo} - {nome}\"   # ex.: 0123"));
-        let (_, facetas, tipos, _) = ler(&novo).unwrap();
-        assert_eq!(facetas.iter().find(|f| f.codigo == "tipo_arquivo").unwrap().nome, "Tipo");
+        let (_, detalhes, tipos, _) = ler(&novo).unwrap();
+        assert_eq!(detalhes.iter().find(|f| f.codigo == "documento").unwrap().nome, "Tipo");
         assert_eq!(tipos.iter().find(|t| t.codigo == "CNPJ").unwrap().validade, "90 dias");
         // O resto do arquivo não muda.
         // O resto do arquivo não muda: 2 linhas trocadas e 1 incluída (a lista de valores).
@@ -875,9 +879,9 @@ mod testes {
     #[test]
     fn recusa_o_que_deixaria_o_esquema_com_erro() {
         let texto = &lf(MODELOS[0].2);
-        // Excluir uma faceta usada na regra de nome.
+        // Excluir um detalhe usado na regra de nome.
         let mut e = editado(texto);
-        e.facetas.retain(|f| f.codigo != "tipo_arquivo");
+        e.detalhes.retain(|f| f.codigo != "documento");
         assert!(aplicar(texto, &e).unwrap_err().contains("esquema com erro"));
         // Excluir um tipo usado numa regra própria.
         let mut e = editado(texto);
@@ -886,7 +890,7 @@ mod testes {
         // Código com "_" (separador do nome do arquivo) e valor repetido.
         let mut e = editado(texto);
         e.tipos[0].codigo = "NOVO_TIPO".into();
-        e.facetas.iter_mut().find(|f| f.codigo == "grupo").unwrap().valores =
+        e.detalhes.iter_mut().find(|f| f.codigo == "grupo").unwrap().valores =
             vec!["Fiscal".into(), "fiscal".into()];
         let erro = aplicar(texto, &e).unwrap_err();
         assert!(erro.contains("NOVO_TIPO") && erro.contains("repetido"), "{erro}");
@@ -895,7 +899,7 @@ mod testes {
     #[test]
     fn salvar_guarda_copia_confere_versao_e_desfaz() {
         let dir = tempfile::tempdir().unwrap();
-        let raiz = dir.path().join("acervo");
+        let raiz = dir.path().join("gabinete");
         let copias = dir.path().join("copias");
         std::fs::create_dir_all(&raiz).unwrap();
         let original = MODELOS[1].2;
@@ -903,8 +907,8 @@ mod testes {
 
         let c = ler_da_pasta(&raiz, &copias).unwrap();
         assert_eq!(c.copias_anteriores, 0);
-        let mut e = CadastroEditado { facetas: c.facetas.clone(), tipos: c.tipos.clone(), abreviacoes: c.abreviacoes.clone() };
-        e.facetas.iter_mut().find(|f| f.codigo == "tema").unwrap().valores =
+        let mut e = CadastroEditado { detalhes: c.detalhes.clone(), tipos: c.tipos.clone(), abreviacoes: c.abreviacoes.clone() };
+        e.detalhes.iter_mut().find(|f| f.codigo == "tema").unwrap().valores =
             vec!["Tributário".into()];
 
         // Prévia não grava.

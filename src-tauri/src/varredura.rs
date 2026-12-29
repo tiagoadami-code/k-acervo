@@ -455,7 +455,7 @@ fn reduzir_escopos(raiz: &Path, partes: &[PathBuf]) -> Vec<PathBuf> {
 pub fn deve_ignorar(nome: &str) -> bool {
     let minusculo = nome.to_lowercase();
     NOMES_IGNORADOS.contains(&minusculo.as_str())
-        || minusculo == crate::esquema::ARQUIVO_ESQUEMA // configuração do acervo, não documento
+        || minusculo == crate::esquema::ARQUIVO_ESQUEMA // configuração do gabinete, não documento
         || minusculo.starts_with("~$") // arquivo temporário do Office aberto
 }
 
@@ -696,7 +696,7 @@ mod testes {
         varrer_sem_progresso(&mut conn, dir.path());
         let id = id_de(&conn, &original);
         conn.execute(
-            "INSERT INTO ficha (documento_id, faceta, valor, origem) VALUES (?1, 'tema', 'Tributário', 'manual')",
+            "INSERT INTO ficha (documento_id, detalhe, valor, origem) VALUES (?1, 'tema', 'Tributário', 'manual')",
             [id],
         )
         .unwrap();
@@ -827,7 +827,7 @@ mod testes {
 
     #[test]
     fn movido_de_pasta_que_deixou_de_ser_vigiada() {
-        // Vigiava o dossiê; parou de vigiar, moveu a pasta para dentro de outra e vigiou esta.
+        // Vigiava a gaveta; parou de vigiar, moveu a pasta para dentro de outra e vigiou esta.
         let dir = tempfile::tempdir().unwrap();
         let base = std::path::absolute(dir.path()).unwrap();
         let antiga = base.join("0002 - CLIENTE");

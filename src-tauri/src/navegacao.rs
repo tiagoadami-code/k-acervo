@@ -1,4 +1,4 @@
-//! Navegação em 4 áreas: dossiês, pastas em árvore, arquivos e detalhes.
+//! Navegação em 4 áreas: gavetas, pastas em árvore, arquivos e detalhes.
 //!
 //! As pastas vêm do disco (assim aparecem também as pastas vazias do modelo de pastas); as
 //! contagens e os arquivos vêm do catálogo. Só lê: nada é criado, movido ou renomeado.
@@ -19,21 +19,21 @@ pub struct Entrada {
     /// Documentos presentes nesta pasta e em todas as de dentro.
     pub documentos: i64,
     pub tem_subpastas: bool,
-    /// Pastas logo abaixo da raiz: "dossie", "especial" (ex.: ##00_MODELOS) ou "outra"
-    /// (fora do padrão dos dossiês); acervo sem dossiês: "pasta". Demais níveis: "pasta".
+    /// Pastas logo abaixo da raiz: "gaveta", "especial" (ex.: ##00_MODELOS) ou "outra"
+    /// (fora do padrão das gavetas); gabinete sem gavetas: "pasta". Demais níveis: "pasta".
     pub tipo: &'static str,
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Raiz {
     pub pasta: String,
-    pub acervo: Option<String>,
-    /// Nome do dossiê no esquema (ex.: "Cliente"); `None` = acervo sem dossiês.
-    pub nome_dossie: Option<String>,
+    pub gabinete: Option<String>,
+    /// Nome da gaveta no esquema (ex.: "Cliente"); `None` = gabinete sem gavetas.
+    pub nome_gaveta: Option<String>,
     pub documentos: i64,
     /// Documentos soltos na própria raiz (fora de qualquer pasta).
     pub documentos_na_raiz: i64,
-    pub dossies: Vec<Entrada>,
+    pub gavetas: Vec<Entrada>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -122,29 +122,29 @@ pub fn subpastas(
     Ok(lista)
 }
 
-/// A raiz de um acervo com os seus dossiês (ou, sem dossiês, as pastas de primeiro nível).
+/// A raiz de um gabinete com as suas gavetas (ou, sem gavetas, as pastas de primeiro nível).
 pub fn raiz(
     conn: &Connection,
     pasta: &Path,
     esquema: Option<&EsquemaCompilado>,
 ) -> Result<Raiz, String> {
     let contagem = contar_por_filha(conn, pasta).map_err(|e| e.to_string())?;
-    let tipo = |nome: &str| esquema.map(|e| e.tipo_pasta_dossie(nome)).unwrap_or("pasta");
-    let mut dossies = subpastas(conn, pasta, tipo)?;
-    // Dossiês primeiro, depois os especiais (##...) e as outras pastas.
+    let tipo = |nome: &str| esquema.map(|e| e.tipo_pasta_gaveta(nome)).unwrap_or("pasta");
+    let mut gavetas = subpastas(conn, pasta, tipo)?;
+    // Gavetas primeiro, depois as especiais (##...) e as outras pastas.
     let ordem = |t: &str| match t {
-        "dossie" | "pasta" => 0,
+        "gaveta" | "pasta" => 0,
         "especial" => 1,
         _ => 2,
     };
-    dossies.sort_by_key(|e| ordem(e.tipo));
+    gavetas.sort_by_key(|e| ordem(e.tipo));
     Ok(Raiz {
         pasta: pasta.to_string_lossy().into_owned(),
-        acervo: esquema.map(|e| e.nome().to_string()),
-        nome_dossie: esquema.and_then(|e| e.nome_dossie()).map(str::to_string),
+        gabinete: esquema.map(|e| e.nome().to_string()),
+        nome_gaveta: esquema.and_then(|e| e.nome_gaveta()).map(str::to_string),
         documentos: contagem.values().sum(),
         documentos_na_raiz: contagem.get("").copied().unwrap_or(0),
-        dossies,
+        gavetas,
     })
 }
 
@@ -233,13 +233,13 @@ pub fn dentro_das_vigiadas(pasta: &Path, vigiadas: &[String]) -> bool {
 #[cfg(test)]
 mod testes {
     use super::*;
-    use crate::acervo::{self, Esquemas, criar_esquema};
+    use crate::gabinete::{self, Esquemas, criar_esquema};
     use crate::esquema::MODELOS;
     use crate::varredura;
     use std::fs;
 
     #[test]
-    fn dossies_pastas_e_arquivos() {
+    fn gavetas_pastas_e_arquivos() {
         let dir = tempfile::tempdir().unwrap();
         let raiz_pj = std::path::absolute(dir.path()).unwrap().join("PESSOA JURIDICA");
         let cli = raiz_pj.join("0123 - EMPRESA EXEMPLO");
@@ -258,19 +258,19 @@ mod testes {
         let mut conn = catalogo::abrir_em_memoria().unwrap();
         varredura::varrer(&mut conn, &raiz_pj, |_| {}).unwrap();
         let estado = Esquemas::default().recarregar(&raiz_pj);
-        acervo::atualizar_fichas(&mut conn, &raiz_pj, &estado, None).unwrap();
-        let acervo::EstadoEsquema::Carregado(esq) = estado else { panic!() };
+        gabinete::atualizar_fichas(&mut conn, &raiz_pj, &estado, None).unwrap();
+        let gabinete::EstadoEsquema::Carregado(esq) = estado else { panic!() };
 
         let r = raiz(&conn, &raiz_pj, Some(&esq)).unwrap();
-        assert_eq!(r.nome_dossie.as_deref(), Some("Cliente"));
+        assert_eq!(r.nome_gaveta.as_deref(), Some("Cliente"));
         assert_eq!((r.documentos, r.documentos_na_raiz), (4, 1));
         let nomes: Vec<(&str, &str, i64)> =
-            r.dossies.iter().map(|e| (e.nome.as_str(), e.tipo, e.documentos)).collect();
+            r.gavetas.iter().map(|e| (e.nome.as_str(), e.tipo, e.documentos)).collect();
         assert_eq!(
             nomes,
             vec![
-                ("0002 - ÁGUA BOA", "dossie", 0),
-                ("0123 - EMPRESA EXEMPLO", "dossie", 3),
+                ("0002 - ÁGUA BOA", "gaveta", 0),
+                ("0123 - EMPRESA EXEMPLO", "gaveta", 3),
                 ("##00_MODELOS", "especial", 0),
                 ("Avulsos", "outra", 0),
             ]
@@ -285,7 +285,7 @@ mod testes {
         let nomes: Vec<&str> = a.iter().map(|x| x.nome.as_str()).collect();
         assert_eq!(nomes, vec!["2026-11_0123_DAS_GUIA.pdf", "b.pdf"], "direto na pasta, sem o !fcinfo.ini");
         assert_eq!(a[0].leitura, "pendente");
-        assert!(a[0].documento.ficha.iter().any(|v| v.faceta == "tipo_documento" && v.valor == "DAS"));
+        assert!(a[0].documento.ficha.iter().any(|v| v.detalhe == "tipo_arquivo" && v.valor == "DAS"));
         assert_eq!(arquivos(&conn, &cli.join("20_FISCAL")).unwrap().len(), 1);
         assert!(a.iter().all(|x| !x.na_nuvem));
 
@@ -300,7 +300,7 @@ mod testes {
 
         // Uma visão: os filtros salvos, buscados de novo, viram a lista de arquivos.
         let mut f = crate::busca::Filtros::default();
-        f.facetas.insert("tipo_documento".into(), vec!["DAS".into()]);
+        f.detalhes.insert("tipo_arquivo".into(), vec!["DAS".into()]);
         let id = crate::visao::salvar(&conn, None, "Guias do DAS", &f).unwrap();
         let v = crate::visao::obter(&conn, id).unwrap().unwrap();
         let r = crate::busca::buscar(&conn, &v.filtros, &vigiadas, 0).unwrap();

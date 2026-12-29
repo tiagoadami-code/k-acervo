@@ -1,6 +1,6 @@
-//! Acervos: cada pasta vigiada com o seu esquema, e a ficha automática dos documentos.
+//! Gabinetes: cada pasta vigiada com o seu esquema, e a ficha automática dos documentos.
 
-use crate::esquema::{ARQUIVO_ESQUEMA, EsquemaCompilado, FACETA_TIPO};
+use crate::esquema::{ARQUIVO_ESQUEMA, EsquemaCompilado, DETALHE_TIPO};
 use crate::varredura::prefixo_da_pasta;
 use rusqlite::{Connection, params};
 use std::collections::HashMap;
@@ -17,7 +17,7 @@ pub enum EstadoEsquema {
     ComErro(String),
 }
 
-/// Esquemas carregados, por pasta raiz do acervo.
+/// Esquemas carregados, por pasta raiz do gabinete.
 #[derive(Default)]
 pub struct Esquemas {
     mapa: Mutex<HashMap<PathBuf, EstadoEsquema>>,
@@ -69,14 +69,14 @@ pub fn criar_esquema(raiz: &Path, texto: &str) -> Result<(), String> {
     f.write_all(texto.as_bytes()).map_err(|e| e.to_string())
 }
 
-/// O que aconteceu com o arquivo de esquema ao trocar o dossiê pela pasta acima.
+/// O que aconteceu com o arquivo de esquema ao trocar a gaveta pela pasta acima.
 #[derive(Debug, PartialEq, Eq)]
 pub enum EsquemaLevado {
-    /// O arquivo foi movido do dossiê para a pasta acima.
+    /// O arquivo foi movido da gaveta para a pasta acima.
     Movido,
-    /// A pasta acima já tinha esquema: o do dossiê ficou onde estava (é ignorado lá).
+    /// A pasta acima já tinha esquema: o da gaveta ficou onde estava (é ignorado lá).
     PastaAcimaJaTinha,
-    /// O dossiê não tinha arquivo de esquema.
+    /// A gaveta não tinha arquivo de esquema.
     SemEsquema,
 }
 
@@ -98,7 +98,7 @@ pub fn levar_esquema_para_cima(raiz: &Path) -> Result<(PathBuf, EsquemaLevado), 
 
 /// Refaz a parte automática da ficha (e a situação) dos documentos presentes da pasta.
 /// `ids` = só esses documentos; `None` = todos. Valores manuais nunca são tocados, e uma
-/// faceta com valor manual não recebe valor automático.
+/// detalhe com valor manual não recebe valor automático.
 /// Com esquema com erro, nada muda.
 pub fn atualizar_fichas(
     conn: &mut Connection,
@@ -144,21 +144,21 @@ pub fn atualizar_fichas(
             continue;
         };
         let c = esquema.classificar(Path::new(relativo));
-        // Facetas com valor manual: o automático não entra (o manual vence).
+        // Detalhes com valor manual: o automático não entra (o manual vence).
         let manuais: Vec<String> = {
             let mut st = tx
                 .prepare_cached(
-                    "SELECT DISTINCT faceta FROM ficha WHERE documento_id = ?1 AND origem = 'manual'",
+                    "SELECT DISTINCT detalhe FROM ficha WHERE documento_id = ?1 AND origem = 'manual'",
                 )
                 .map_err(erro_bd)?;
             let linhas = st.query_map([id], |l| l.get(0)).map_err(erro_bd)?;
             linhas.collect::<rusqlite::Result<_>>().map_err(erro_bd)?
         };
-        for (faceta, valor) in c.valores.iter().filter(|(f, _)| !manuais.contains(f)) {
+        for (detalhe, valor) in c.valores.iter().filter(|(f, _)| !manuais.contains(f)) {
             tx.execute(
-                "INSERT OR IGNORE INTO ficha (documento_id, faceta, valor, origem)
+                "INSERT OR IGNORE INTO ficha (documento_id, detalhe, valor, origem)
                  VALUES (?1, ?2, ?3, 'automatica')",
-                params![id, faceta, valor],
+                params![id, detalhe, valor],
             )
             .map_err(erro_bd)?;
         }
@@ -174,7 +174,7 @@ pub fn atualizar_fichas(
 }
 
 /// Regrava o documento no índice de busca: nome, pastas e a ficha atual (manual e automática),
-/// com o nome completo dos tipos de documento.
+/// com o nome completo dos tipos de arquivo.
 fn indexar_documento(
     conn: &Connection,
     id: i64,
@@ -182,13 +182,13 @@ fn indexar_documento(
     esquema: Option<&EsquemaCompilado>,
 ) -> rusqlite::Result<()> {
     let valores: Vec<(String, String)> = {
-        let mut st = conn.prepare_cached("SELECT faceta, valor FROM ficha WHERE documento_id = ?1")?;
+        let mut st = conn.prepare_cached("SELECT detalhe, valor FROM ficha WHERE documento_id = ?1")?;
         let linhas = st.query_map([id], |l| Ok((l.get(0)?, l.get(1)?)))?;
         linhas.collect::<rusqlite::Result<_>>()?
     };
     let mut texto: Vec<String> = Vec::new();
-    for (faceta, valor) in valores {
-        if faceta == FACETA_TIPO {
+    for (detalhe, valor) in valores {
+        if detalhe == DETALHE_TIPO {
             if let Some(t) = esquema.and_then(|e| e.esquema.tipos.iter().find(|t| t.codigo == valor)) {
                 texto.push(t.nome.clone());
             }
@@ -207,16 +207,16 @@ mod testes {
     #[test]
     fn esquema_sobe_para_a_pasta_acima_sem_substituir() {
         let dir = tempfile::tempdir().unwrap();
-        let dossie = dir.path().join("PESSOA JURIDICA").join("0002 - CLIENTE");
-        fs::create_dir_all(&dossie).unwrap();
-        assert_eq!(levar_esquema_para_cima(&dossie).unwrap().1, EsquemaLevado::SemEsquema);
-        fs::write(dossie.join(ARQUIVO_ESQUEMA), "meu").unwrap();
-        let (acima, r) = levar_esquema_para_cima(&dossie).unwrap();
+        let gaveta = dir.path().join("PESSOA JURIDICA").join("0002 - CLIENTE");
+        fs::create_dir_all(&gaveta).unwrap();
+        assert_eq!(levar_esquema_para_cima(&gaveta).unwrap().1, EsquemaLevado::SemEsquema);
+        fs::write(gaveta.join(ARQUIVO_ESQUEMA), "meu").unwrap();
+        let (acima, r) = levar_esquema_para_cima(&gaveta).unwrap();
         assert_eq!(r, EsquemaLevado::Movido);
         assert_eq!(fs::read_to_string(acima.join(ARQUIVO_ESQUEMA)).unwrap(), "meu");
-        assert!(!dossie.join(ARQUIVO_ESQUEMA).exists());
-        fs::write(dossie.join(ARQUIVO_ESQUEMA), "outro").unwrap();
-        assert_eq!(levar_esquema_para_cima(&dossie).unwrap().1, EsquemaLevado::PastaAcimaJaTinha);
+        assert!(!gaveta.join(ARQUIVO_ESQUEMA).exists());
+        fs::write(gaveta.join(ARQUIVO_ESQUEMA), "outro").unwrap();
+        assert_eq!(levar_esquema_para_cima(&gaveta).unwrap().1, EsquemaLevado::PastaAcimaJaTinha);
         assert_eq!(fs::read_to_string(acima.join(ARQUIVO_ESQUEMA)).unwrap(), "meu", "não substitui");
     }
 
@@ -243,7 +243,7 @@ mod testes {
         let docs = catalogo::listar_documentos(&conn, &prefixo, None, 10).unwrap();
         let das = docs.iter().find(|d| d.caminho.ends_with("DAS_GUIA.pdf")).unwrap();
         assert_eq!(das.situacao.as_deref(), Some("no_padrao"));
-        assert!(das.ficha.iter().any(|v| v.faceta == "competencia" && v.valor == "2026-11"));
+        assert!(das.ficha.iter().any(|v| v.detalhe == "competencia" && v.valor == "2026-11"));
         let outro = docs.iter().find(|d| d.caminho.ends_with("qualquer.pdf")).unwrap();
         assert_eq!(outro.situacao.as_deref(), Some("fora_do_padrao"));
 

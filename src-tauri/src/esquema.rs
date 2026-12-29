@@ -1,11 +1,11 @@
-//! Esquemas dos acervos: leitura do arquivo TOML e classificação pelo caminho e pelo nome.
+//! Esquemas dos gabinetes: leitura do arquivo TOML e classificação pelo caminho e pelo nome.
 //!
-//! O motor é genérico: nada aqui sabe de contabilidade. Tudo o que é específico de um acervo
-//! (facetas, tipos de documento, pastas, regras de nome) vem do arquivo de esquema, que fica na
-//! pasta raiz do acervo com o nome [`ARQUIVO_ESQUEMA`].
+//! O motor é genérico: nada aqui sabe de contabilidade. Tudo o que é específico de um gabinete
+//! (detalhes, tipos de arquivo, pastas, regras de nome) vem do arquivo de esquema, que fica na
+//! pasta raiz do gabinete com o nome [`ARQUIVO_ESQUEMA`].
 //!
 //! Na Fase 1, a ficha é preenchida a partir de:
-//! - o caminho: dossiê (1ª subpasta) e tipo de documento (pela pasta de destino);
+//! - o caminho: gaveta (1ª subpasta) e tipo de arquivo (pela pasta de destino);
 //! - o nome do arquivo, lido "de trás para frente" pela regra de nome.
 
 use regex::Regex;
@@ -13,13 +13,13 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Component, Path};
 
-/// Nome do arquivo de esquema dentro da pasta raiz do acervo.
+/// Nome do arquivo de esquema dentro da pasta raiz do gabinete.
 pub const ARQUIVO_ESQUEMA: &str = "k-acervo.esquema.toml";
 
-/// Facetas próprias do motor (não são declaradas no esquema).
-pub const FACETA_DOSSIE: &str = "dossie";
-pub const FACETA_TIPO: &str = "tipo_documento";
-/// Marcador da regra de nome para "a data que vale" do tipo de documento.
+/// Detalhes próprios do motor (não são declaradas no esquema).
+pub const DETALHE_GAVETA: &str = "gaveta";
+pub const DETALHE_TIPO: &str = "tipo_arquivo";
+/// Marcador da regra de nome para "a data que vale" do tipo de arquivo.
 const REFERENCIA: &str = "referencia";
 
 /// Modelos de esquema que vêm com o app.
@@ -36,14 +36,14 @@ pub const MODELOS: &[(&str, &str, &str)] = &[
 #[serde(deny_unknown_fields)]
 #[allow(dead_code)] // campos usados nas próximas etapas (reconhecimento, validade...)
 pub struct Esquema {
-    pub acervo: Acervo,
-    pub dossie: Option<ConfigDossie>,
+    pub gabinete: Gabinete,
+    pub gaveta: Option<ConfigGaveta>,
     #[serde(default)]
     pub modelo_pastas: ModeloPastas,
-    #[serde(default, rename = "faceta")]
-    pub facetas: Vec<Faceta>,
-    #[serde(default, rename = "tipo_documento")]
-    pub tipos: Vec<TipoDocumento>,
+    #[serde(default, rename = "detalhe")]
+    pub detalhes: Vec<Detalhe>,
+    #[serde(default, rename = "tipo_arquivo")]
+    pub tipos: Vec<TipoArquivo>,
     #[serde(default, rename = "regra_nome")]
     pub regras: Vec<RegraNome>,
     #[serde(default, rename = "excecao")]
@@ -57,7 +57,7 @@ pub struct Esquema {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 #[allow(dead_code)] // campos usados nas próximas etapas (reconhecimento, validade...)
-pub struct Acervo {
+pub struct Gabinete {
     pub codigo: String,
     pub nome: String,
     pub versao_esquema: u32,
@@ -68,12 +68,12 @@ pub struct Acervo {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 #[allow(dead_code)] // campos usados nas próximas etapas (reconhecimento, validade...)
-pub struct ConfigDossie {
+pub struct ConfigGaveta {
     pub nome: String,
     /// Ex.: "{codigo} - {nome}".
     pub padrao_pasta: String,
     pub digitos_codigo: Option<usize>,
-    /// Prefixo dos dossiês especiais (ex.: "##").
+    /// Prefixo das gavetas especiais (ex.: "##").
     pub especiais: Option<String>,
 }
 
@@ -87,7 +87,7 @@ pub struct ModeloPastas {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
-pub enum TipoFaceta {
+pub enum TipoDetalhe {
     Lista,
     Hierarquica,
     Data,
@@ -100,10 +100,10 @@ pub enum TipoFaceta {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 #[allow(dead_code)] // campos usados nas próximas etapas (reconhecimento, validade...)
-pub struct Faceta {
+pub struct Detalhe {
     pub codigo: String,
     pub nome: String,
-    pub tipo: TipoFaceta,
+    pub tipo: TipoDetalhe,
     #[serde(default)]
     pub valores: Vec<String>,
     #[serde(default)]
@@ -146,7 +146,7 @@ fn chave_alfabetica(s: &str) -> (Vec<(String, u64)>, String) {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 #[allow(dead_code)] // campos usados nas próximas etapas (reconhecimento, validade...)
-pub struct TipoDocumento {
+pub struct TipoArquivo {
     pub codigo: String,
     pub nome: String,
     #[serde(default)]
@@ -155,9 +155,9 @@ pub struct TipoDocumento {
     pub pasta: Option<String>,
     #[serde(default)]
     pub destino: Vec<Destino>,
-    /// Faceta que recebe a "data que vale" do nome. Padrão: "competencia".
+    /// Detalhe que recebe a "data que vale" do nome. Padrão: "competencia".
     pub data_que_vale: Option<String>,
-    /// Valores de faceta que todo documento deste tipo tem (ex.: natureza = Permanente).
+    /// Valores de detalhe que todo documento deste tipo tem (ex.: natureza = Permanente).
     #[serde(default)]
     pub fixos: BTreeMap<String, String>,
     #[serde(default)]
@@ -198,8 +198,8 @@ pub struct Excecao {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Rotulos {
-    pub acervo: String,
-    pub facetas: BTreeMap<String, String>,
+    pub gabinete: String,
+    pub detalhes: BTreeMap<String, String>,
     pub tipos: BTreeMap<String, String>,
 }
 
@@ -214,9 +214,9 @@ pub enum Situacao {
     NoPadrao,
     /// Nome não segue nenhuma regra de nome.
     ForaDoPadrao,
-    /// Nome segue a regra, mas a pasta não é a de destino (ou o código não bate com o dossiê).
+    /// Nome segue a regra, mas a pasta não é a de destino (ou o código não bate com a gaveta).
     ForaDoLugar,
-    /// A regra de nome não se aplica (legado, XML de nota, dossiê especial...).
+    /// A regra de nome não se aplica (legado, XML de nota, gaveta especial...).
     Excecao,
 }
 
@@ -233,7 +233,7 @@ impl Situacao {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Classificacao {
-    /// (faceta, valor), na ordem em que foram encontrados.
+    /// (detalhe, valor), na ordem em que foram encontrados.
     pub valores: Vec<(String, String)>,
     pub situacao: Situacao,
     pub motivo: String,
@@ -246,24 +246,26 @@ pub struct Classificacao {
 struct RegraCompilada {
     indice: usize,
     re: Regex,
-    /// Grupo do regex → código da faceta.
+    /// Grupo do regex → código do detalhe.
     campos: Vec<(String, String)>,
 }
 
 pub struct EsquemaCompilado {
     pub esquema: Esquema,
     regras: Vec<RegraCompilada>,
-    dossie_re: Option<Regex>,
+    gaveta_re: Option<Regex>,
 }
 
 impl EsquemaCompilado {
     pub fn de_texto(texto: &str) -> Result<Self, String> {
+        // Esquemas gravados antes da versão 0.18.0 usam os nomes antigos das chaves.
+        let texto = crate::nomes_antigos::atualizar(texto)?;
         let esquema: Esquema =
-            toml::from_str(texto).map_err(|e| format!("Erro no arquivo de esquema: {e}"))?;
+            toml::from_str(&texto).map_err(|e| format!("Erro no arquivo de esquema: {e}"))?;
         Self::compilar(esquema)
     }
 
-    /// Lê o esquema da pasta raiz do acervo. `None` se a pasta não tem esquema.
+    /// Lê o esquema da pasta raiz do gabinete. `None` se a pasta não tem esquema.
     pub fn da_pasta(raiz: &Path) -> Option<Result<Self, String>> {
         let arquivo = raiz.join(ARQUIVO_ESQUEMA);
         if !arquivo.is_file() {
@@ -287,8 +289,8 @@ impl EsquemaCompilado {
                 Err(e) => erros.push(format!("Regra de nome \"{}\": {e}", r.padrao)),
             }
         }
-        let dossie_re = match &esquema.dossie {
-            Some(d) => match compilar_padrao_dossie(d) {
+        let gaveta_re = match &esquema.gaveta {
+            Some(d) => match compilar_padrao_gaveta(d) {
                 Ok(re) => Some(re),
                 Err(e) => {
                     erros.push(format!("Padrão de pasta da gaveta: {e}"));
@@ -300,36 +302,36 @@ impl EsquemaCompilado {
         if !erros.is_empty() {
             return Err(format!("O esquema tem problemas:\n- {}", erros.join("\n- ")));
         }
-        Ok(Self { esquema, regras, dossie_re })
+        Ok(Self { esquema, regras, gaveta_re })
     }
 
     pub fn nome(&self) -> &str {
-        &self.esquema.acervo.nome
+        &self.esquema.gabinete.nome
     }
 
-    /// Nome que o esquema dá ao dossiê (ex.: "Cliente"), se o acervo tem dossiês.
-    pub fn nome_dossie(&self) -> Option<&str> {
-        self.esquema.dossie.as_ref().map(|d| d.nome.as_str())
+    /// Nome que o esquema dá à gaveta (ex.: "Cliente"), se o gabinete tem gavetas.
+    pub fn nome_gaveta(&self) -> Option<&str> {
+        self.esquema.gaveta.as_ref().map(|d| d.nome.as_str())
     }
 
-    /// Como uma pasta logo abaixo da raiz se encaixa: dossiê, dossiê especial ("##...")
-    /// ou outra pasta (fora do padrão de nome dos dossiês).
-    pub fn tipo_pasta_dossie(&self, nome: &str) -> &'static str {
-        let Some(cfg) = &self.esquema.dossie else { return "pasta" };
+    /// Como uma pasta logo abaixo da raiz se encaixa: gaveta, gaveta especial ("##...")
+    /// ou outra pasta (fora do padrão de nome das gavetas).
+    pub fn tipo_pasta_gaveta(&self, nome: &str) -> &'static str {
+        let Some(cfg) = &self.esquema.gaveta else { return "pasta" };
         if cfg.especiais.as_deref().is_some_and(|p| nome.starts_with(p)) {
             "especial"
-        } else if self.dossie_re.as_ref().is_some_and(|re| re.is_match(nome)) {
-            "dossie"
+        } else if self.gaveta_re.as_ref().is_some_and(|re| re.is_match(nome)) {
+            "gaveta"
         } else {
             "outra"
         }
     }
 
-    /// Aviso se a pasta raiz parece ser um dossiê (o esquema deveria estar na pasta acima).
+    /// Aviso se a pasta raiz parece ser uma gaveta (o esquema deveria estar na pasta acima).
     pub fn aviso_raiz(&self, raiz: &Path) -> Option<String> {
-        let cfg = self.esquema.dossie.as_ref()?;
+        let cfg = self.esquema.gaveta.as_ref()?;
         let nome = raiz.file_name()?.to_string_lossy().into_owned();
-        let re = self.dossie_re.as_ref()?;
+        let re = self.gaveta_re.as_ref()?;
         re.is_match(&nome).then(|| {
             let acima = raiz
                 .parent()
@@ -340,41 +342,41 @@ impl EsquemaCompilado {
                 "Esta pasta parece ser uma gaveta ({}: \"{nome}\"). O esquema {} deve ficar na \
                  pasta que contém as gavetas{}, e é ela que deve ser vigiada.",
                 cfg.nome,
-                self.esquema.acervo.nome,
+                self.esquema.gabinete.nome,
                 if acima.is_empty() { String::new() } else { format!(" (ex.: \"{acima}\" ou outra acima)") }
             )
         })
     }
 
-    /// Nomes para mostrar na tela: faceta/tipo (código) → nome completo.
+    /// Nomes para mostrar na tela: detalhe/tipo (código) → nome completo.
     pub fn rotulos(&self) -> Rotulos {
-        let mut facetas: BTreeMap<String, String> = self
+        let mut detalhes: BTreeMap<String, String> = self
             .esquema
-            .facetas
+            .detalhes
             .iter()
             .map(|f| (f.codigo.clone(), f.nome.clone()))
             .collect();
-        facetas.insert(
-            FACETA_DOSSIE.into(),
-            self.esquema.dossie.as_ref().map(|d| d.nome.clone()).unwrap_or("Gaveta".into()),
+        detalhes.insert(
+            DETALHE_GAVETA.into(),
+            self.esquema.gaveta.as_ref().map(|d| d.nome.clone()).unwrap_or("Gaveta".into()),
         );
-        facetas.insert(FACETA_TIPO.into(), "Tipo de arquivo".into());
+        detalhes.insert(DETALHE_TIPO.into(), "Tipo de arquivo".into());
         Rotulos {
-            acervo: self.esquema.acervo.nome.clone(),
-            facetas,
+            gabinete: self.esquema.gabinete.nome.clone(),
+            detalhes,
             tipos: self.esquema.tipos.iter().map(|t| (t.codigo.clone(), t.nome.clone())).collect(),
         }
     }
 
-    fn faceta(&self, codigo: &str) -> Option<&Faceta> {
-        self.esquema.facetas.iter().find(|f| f.codigo == codigo)
+    fn detalhe(&self, codigo: &str) -> Option<&Detalhe> {
+        self.esquema.detalhes.iter().find(|f| f.codigo == codigo)
     }
 
-    fn tipo(&self, codigo: &str) -> Option<&TipoDocumento> {
+    fn tipo(&self, codigo: &str) -> Option<&TipoArquivo> {
         self.esquema.tipos.iter().find(|t| t.codigo == codigo)
     }
 
-    /// Classifica um arquivo pelo caminho relativo à pasta raiz do acervo.
+    /// Classifica um arquivo pelo caminho relativo à pasta raiz do gabinete.
     pub fn classificar(&self, relativo: &Path) -> Classificacao {
         let partes: Vec<String> = relativo
             .components()
@@ -388,22 +390,22 @@ impl EsquemaCompilado {
         };
         let mut valores: Vec<(String, String)> = Vec::new();
 
-        // 1. Dossiê.
-        let mut codigo_dossie: Option<String> = None;
-        let pastas_no_dossie: &[String] = match &self.esquema.dossie {
+        // 1. Gaveta.
+        let mut codigo_gaveta: Option<String> = None;
+        let pastas_no_gaveta: &[String] = match &self.esquema.gaveta {
             None => pastas,
             Some(cfg) => {
-                let Some((pasta_dossie, resto)) = pastas.split_first() else {
+                let Some((pasta_gaveta, resto)) = pastas.split_first() else {
                     return excecao(valores, "Arquivo solto na pasta do gabinete, fora de uma gaveta");
                 };
-                valores.push((FACETA_DOSSIE.into(), pasta_dossie.clone()));
+                valores.push((DETALHE_GAVETA.into(), pasta_gaveta.clone()));
                 if let Some(prefixo) = &cfg.especiais {
-                    if pasta_dossie.starts_with(prefixo.as_str()) {
+                    if pasta_gaveta.starts_with(prefixo.as_str()) {
                         return excecao(valores, "Gaveta especial");
                     }
                 }
-                match self.dossie_re.as_ref().and_then(|re| re.captures(pasta_dossie)) {
-                    Some(c) => codigo_dossie = c.name("codigo").map(|m| m.as_str().to_string()),
+                match self.gaveta_re.as_ref().and_then(|re| re.captures(pasta_gaveta)) {
+                    Some(c) => codigo_gaveta = c.name("codigo").map(|m| m.as_str().to_string()),
                     None => {
                         return excecao(
                             valores,
@@ -423,7 +425,7 @@ impl EsquemaCompilado {
         for e in &self.esquema.excecoes {
             let extensao_ok = e.extensoes.is_empty()
                 || e.extensoes.iter().any(|x| x.eq_ignore_ascii_case(&extensao));
-            if extensao_ok && pasta_casa(&e.pasta, pastas_no_dossie) {
+            if extensao_ok && pasta_casa(&e.pasta, pastas_no_gaveta) {
                 return excecao(valores, &e.motivo);
             }
         }
@@ -433,28 +435,28 @@ impl EsquemaCompilado {
             .file_stem()
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_default();
-        let tipos_pela_pasta: Vec<&TipoDocumento> = self
+        let tipos_pela_pasta: Vec<&TipoArquivo> = self
             .esquema
             .tipos
             .iter()
-            .filter(|t| destinos(t).iter().any(|d| pasta_casa(&d.pasta, pastas_no_dossie)))
+            .filter(|t| destinos(t).iter().any(|d| pasta_casa(&d.pasta, pastas_no_gaveta)))
             .collect();
 
         for regra in &self.regras {
             let cfg = &self.esquema.regras[regra.indice];
             let Some(cap) = regra.re.captures(&base) else { continue };
             let mut lidos: Vec<(String, String)> = Vec::new();
-            for (grupo, faceta) in &regra.campos {
+            for (grupo, detalhe) in &regra.campos {
                 if let Some(m) = cap.name(grupo) {
-                    lidos.push((faceta.clone(), self.canonico(faceta, m.as_str())));
+                    lidos.push((detalhe.clone(), self.canonico(detalhe, m.as_str())));
                 }
             }
-            // Tipo de documento: do nome, da condição da regra ou da pasta.
+            // Tipo de arquivo: do nome, da condição da regra ou da pasta.
             let tipo_codigo = lidos
                 .iter()
-                .find(|(f, _)| f == FACETA_TIPO)
+                .find(|(f, _)| f == DETALHE_TIPO)
                 .map(|(_, v)| v.clone())
-                .or_else(|| cfg.quando.get(FACETA_TIPO).cloned())
+                .or_else(|| cfg.quando.get(DETALHE_TIPO).cloned())
                 .or_else(|| match tipos_pela_pasta.as_slice() {
                     [unico] => Some(unico.codigo.clone()),
                     _ => None,
@@ -464,9 +466,9 @@ impl EsquemaCompilado {
             // Um tipo com regra própria só aceita a regra própria.
             if let Some(t) = tipo {
                 let tem_regra_propria = self.esquema.regras.iter().any(|r| {
-                    r.quando.get(FACETA_TIPO).is_some_and(|c| c == &t.codigo)
+                    r.quando.get(DETALHE_TIPO).is_some_and(|c| c == &t.codigo)
                 });
-                let esta_e_propria = cfg.quando.get(FACETA_TIPO).is_some_and(|c| c == &t.codigo);
+                let esta_e_propria = cfg.quando.get(DETALHE_TIPO).is_some_and(|c| c == &t.codigo);
                 if tem_regra_propria && !esta_e_propria {
                     continue;
                 }
@@ -474,27 +476,27 @@ impl EsquemaCompilado {
 
             let mut candidato = valores.clone();
             if let Some(t) = tipo {
-                if !candidato.iter().any(|(f, _)| f == FACETA_TIPO) {
-                    candidato.push((FACETA_TIPO.into(), t.codigo.clone()));
+                if !candidato.iter().any(|(f, _)| f == DETALHE_TIPO) {
+                    candidato.push((DETALHE_TIPO.into(), t.codigo.clone()));
                 }
             }
-            for (faceta, valor) in lidos {
-                let faceta = if faceta == REFERENCIA {
+            for (detalhe, valor) in lidos {
+                let detalhe = if detalhe == REFERENCIA {
                     tipo.and_then(|t| t.data_que_vale.clone())
                         .unwrap_or_else(|| "competencia".into())
                 } else {
-                    faceta
+                    detalhe
                 };
-                if faceta == FACETA_TIPO && candidato.iter().any(|(f, _)| f == FACETA_TIPO) {
+                if detalhe == DETALHE_TIPO && candidato.iter().any(|(f, _)| f == DETALHE_TIPO) {
                     continue;
                 }
-                candidato.push((faceta, valor));
+                candidato.push((detalhe, valor));
             }
 
             // Pasta de destino.
             let destino = tipo.and_then(|t| {
                 destinos(t).into_iter().find(|d| {
-                    pasta_casa(&d.pasta, pastas_no_dossie)
+                    pasta_casa(&d.pasta, pastas_no_gaveta)
                         && d.quando.iter().all(|(f, v)| tem_valor(&candidato, f, v))
                 })
             });
@@ -512,15 +514,15 @@ impl EsquemaCompilado {
                 continue;
             }
 
-            // Código do dossiê no nome confere com a pasta?
+            // Código da gaveta no nome confere com a pasta?
             let codigo_no_nome = regra
                 .campos
                 .iter()
-                .find(|(_, f)| f == FACETA_DOSSIE)
+                .find(|(_, f)| f == DETALHE_GAVETA)
                 .and_then(|(g, _)| cap.name(g))
                 .map(|m| m.as_str().to_string());
-            candidato.retain(|(f, v)| !(f == FACETA_DOSSIE && Some(v) == codigo_no_nome.as_ref()));
-            if let (Some(no_nome), Some(da_pasta)) = (&codigo_no_nome, &codigo_dossie) {
+            candidato.retain(|(f, v)| !(f == DETALHE_GAVETA && Some(v) == codigo_no_nome.as_ref()));
+            if let (Some(no_nome), Some(da_pasta)) = (&codigo_no_nome, &codigo_gaveta) {
                 if no_nome != da_pasta {
                     return Classificacao {
                         valores: candidato,
@@ -557,7 +559,7 @@ impl EsquemaCompilado {
 
         // 4. Nenhuma regra serviu: tipo só pela pasta, se não houver dúvida.
         if let [unico] = tipos_pela_pasta.as_slice() {
-            valores.push((FACETA_TIPO.into(), unico.codigo.clone()));
+            valores.push((DETALHE_TIPO.into(), unico.codigo.clone()));
         }
         Classificacao {
             valores,
@@ -567,11 +569,11 @@ impl EsquemaCompilado {
     }
 
     /// Escreve o valor como está na lista do esquema (maiúsculas e acentos), se estiver nela.
-    fn canonico(&self, faceta: &str, valor: &str) -> String {
-        let lista: Vec<&String> = if faceta == FACETA_TIPO {
+    fn canonico(&self, detalhe: &str, valor: &str) -> String {
+        let lista: Vec<&String> = if detalhe == DETALHE_TIPO {
             self.esquema.tipos.iter().map(|t| &t.codigo).collect()
         } else {
-            self.faceta(faceta).map(|f| f.valores.iter().collect()).unwrap_or_default()
+            self.detalhe(detalhe).map(|f| f.valores.iter().collect()).unwrap_or_default()
         };
         let normal = normalizar(valor);
         lista
@@ -586,12 +588,12 @@ fn excecao(valores: Vec<(String, String)>, motivo: &str) -> Classificacao {
     Classificacao { valores, situacao: Situacao::Excecao, motivo: motivo.to_string() }
 }
 
-fn tem_valor(valores: &[(String, String)], faceta: &str, valor: &str) -> bool {
-    valores.iter().any(|(f, v)| f == faceta && normalizar(v) == normalizar(valor))
+fn tem_valor(valores: &[(String, String)], detalhe: &str, valor: &str) -> bool {
+    valores.iter().any(|(f, v)| f == detalhe && normalizar(v) == normalizar(valor))
 }
 
 /// Todos os destinos do tipo (o atalho `pasta` vira um destino sem condições).
-fn destinos(t: &TipoDocumento) -> Vec<Destino> {
+fn destinos(t: &TipoArquivo) -> Vec<Destino> {
     let mut lista: Vec<Destino> = t
         .pasta
         .iter()
@@ -612,15 +614,15 @@ fn validar(e: &Esquema, erros: &mut Vec<String>) {
         }
     }
     let mut codigos: HashSet<&str> = HashSet::new();
-    for f in &e.facetas {
-        if f.codigo == FACETA_DOSSIE || f.codigo == FACETA_TIPO || f.codigo == REFERENCIA {
+    for f in &e.detalhes {
+        if f.codigo == DETALHE_GAVETA || f.codigo == DETALHE_TIPO || f.codigo == REFERENCIA {
             erros.push(format!("O detalhe \"{}\" é reservado do motor", f.codigo));
         }
         if !codigos.insert(&f.codigo) {
             erros.push(format!("Detalhe repetido: {}", f.codigo));
         }
     }
-    let faceta_existe = |c: &str| c == FACETA_TIPO || c == FACETA_DOSSIE || codigos.contains(c);
+    let detalhe_existe = |c: &str| c == DETALHE_TIPO || c == DETALHE_GAVETA || codigos.contains(c);
 
     let mut tipos: HashSet<&str> = HashSet::new();
     for t in &e.tipos {
@@ -631,8 +633,8 @@ fn validar(e: &Esquema, erros: &mut Vec<String>) {
             erros.push(format!("O tipo {} não tem pasta de destino", t.codigo));
         }
         if let Some(d) = &t.data_que_vale {
-            match e.facetas.iter().find(|f| &f.codigo == d) {
-                Some(f) if matches!(f.tipo, TipoFaceta::Data | TipoFaceta::Periodo) => {}
+            match e.detalhes.iter().find(|f| &f.codigo == d) {
+                Some(f) if matches!(f.tipo, TipoDetalhe::Data | TipoDetalhe::Periodo) => {}
                 _ => erros.push(format!(
                     "Tipo {}: data_que_vale \"{d}\" precisa ser um detalhe de data ou período",
                     t.codigo
@@ -642,9 +644,9 @@ fn validar(e: &Esquema, erros: &mut Vec<String>) {
         let fixos = t.fixos.iter().chain(t.destino.iter().flat_map(|d| d.fixos.iter()));
         let quandos = t.destino.iter().flat_map(|d| d.quando.iter());
         for (f, v) in fixos.chain(quandos) {
-            if !faceta_existe(f) {
+            if !detalhe_existe(f) {
                 erros.push(format!("Tipo {}: detalhe desconhecido \"{f}\"", t.codigo));
-            } else if let Some(fc) = e.facetas.iter().find(|x| &x.codigo == f) {
+            } else if let Some(fc) = e.detalhes.iter().find(|x| &x.codigo == f) {
                 if !fc.valores.is_empty()
                     && !fc.novos_valores
                     && !fc.valores.iter().any(|x| normalizar(x) == normalizar(v))
@@ -659,11 +661,11 @@ fn validar(e: &Esquema, erros: &mut Vec<String>) {
     }
     for r in &e.regras {
         for f in r.quando.keys() {
-            if !faceta_existe(f) {
+            if !detalhe_existe(f) {
                 erros.push(format!("Regra de nome \"{}\": detalhe desconhecido \"{f}\"", r.padrao));
             }
         }
-        if let Some(t) = r.quando.get(FACETA_TIPO) {
+        if let Some(t) = r.quando.get(DETALHE_TIPO) {
             if !tipos.contains(t.as_str()) {
                 erros.push(format!("Regra de nome \"{}\": tipo desconhecido \"{t}\"", r.padrao));
             }
@@ -692,14 +694,14 @@ fn compilar_padrao(e: &Esquema, padrao: &str) -> Result<(Regex, Vec<(String, Str
                         None => return Err("falta fechar uma chave }".into()),
                     }
                 }
-                let (faceta, formato) = match dentro.split_once(':') {
+                let (detalhe, formato) = match dentro.split_once(':') {
                     Some((f, fmt)) => (f.trim().to_string(), Some(fmt.trim().to_string())),
                     None => (dentro.trim().to_string(), None),
                 };
-                let trecho = trecho_regex(e, &faceta, formato.as_deref())?;
+                let trecho = trecho_regex(e, &detalhe, formato.as_deref())?;
                 let grupo = format!("c{}", campos.len());
                 re.push_str(&format!("(?P<{grupo}>{trecho})"));
-                campos.push((grupo, faceta));
+                campos.push((grupo, detalhe));
             }
             '[' => {
                 re.push_str("(?:");
@@ -724,31 +726,31 @@ fn compilar_padrao(e: &Esquema, padrao: &str) -> Result<(Regex, Vec<(String, Str
     Ok((re, campos))
 }
 
-fn trecho_regex(e: &Esquema, faceta: &str, formato: Option<&str>) -> Result<String, String> {
-    if faceta == FACETA_DOSSIE {
-        return Ok(match e.dossie.as_ref().and_then(|d| d.digitos_codigo) {
+fn trecho_regex(e: &Esquema, detalhe: &str, formato: Option<&str>) -> Result<String, String> {
+    if detalhe == DETALHE_GAVETA {
+        return Ok(match e.gaveta.as_ref().and_then(|d| d.digitos_codigo) {
             Some(n) => format!(r"\d{{{n}}}"),
             None => r"[^_]+?".into(),
         });
     }
-    if faceta == FACETA_TIPO {
+    if detalhe == DETALHE_TIPO {
         return Ok(alternativas(e.tipos.iter().map(|t| t.codigo.as_str())));
     }
-    if faceta == REFERENCIA {
+    if detalhe == REFERENCIA {
         return trecho_data(formato.unwrap_or("AAAA-MM"));
     }
     let f = e
-        .facetas
+        .detalhes
         .iter()
-        .find(|f| f.codigo == faceta)
-        .ok_or_else(|| format!("detalhe desconhecido \"{faceta}\""))?;
+        .find(|f| f.codigo == detalhe)
+        .ok_or_else(|| format!("detalhe desconhecido \"{detalhe}\""))?;
     match f.tipo {
-        TipoFaceta::Data | TipoFaceta::Periodo => {
-            trecho_data(formato.unwrap_or(if f.tipo == TipoFaceta::Data { "AAAA-MM-DD" } else { "AAAA-MM" }))
+        TipoDetalhe::Data | TipoDetalhe::Periodo => {
+            trecho_data(formato.unwrap_or(if f.tipo == TipoDetalhe::Data { "AAAA-MM-DD" } else { "AAAA-MM" }))
         }
-        TipoFaceta::Numero => Ok(r"\d+(?:\.\d+)*".into()),
-        TipoFaceta::Texto => Ok(".+?".into()),
-        TipoFaceta::Lista | TipoFaceta::Hierarquica | TipoFaceta::Cadastro => {
+        TipoDetalhe::Numero => Ok(r"\d+(?:\.\d+)*".into()),
+        TipoDetalhe::Texto => Ok(".+?".into()),
+        TipoDetalhe::Lista | TipoDetalhe::Hierarquica | TipoDetalhe::Cadastro => {
             if f.valores.is_empty() || f.novos_valores {
                 Ok(".+?".into())
             } else {
@@ -788,12 +790,12 @@ fn alternativas<'a>(valores: impl Iterator<Item = &'a str>) -> String {
 
 #[cfg(test)]
 #[test]
-fn aviso_quando_a_raiz_e_um_dossie() {
+fn aviso_quando_a_raiz_e_uma_gaveta() {
     let e = EsquemaCompilado::de_texto(MODELOS[0].2).unwrap();
     assert!(e.aviso_raiz(Path::new("/teste/0002 - XANZILIO")).is_some());
     assert!(e.aviso_raiz(Path::new("/teste/PESSOA JURIDICA")).is_none());
     let b = EsquemaCompilado::de_texto(MODELOS[1].2).unwrap();
-    assert!(b.aviso_raiz(Path::new("/teste/0002 - XANZILIO")).is_none(), "sem dossiê");
+    assert!(b.aviso_raiz(Path::new("/teste/0002 - XANZILIO")).is_none(), "sem gaveta");
 }
 
 #[test]
@@ -803,7 +805,7 @@ fn ordem_alfabetica_das_listas() {
     assert_eq!(v, ["abacate", "ata", "CNPJ", "Ébano", "Item 2", "item 10", "Zebra"]);
 }
 
-fn compilar_padrao_dossie(d: &ConfigDossie) -> Result<Regex, String> {
+fn compilar_padrao_gaveta(d: &ConfigGaveta) -> Result<Regex, String> {
     let mut re = String::from("(?i)^");
     let mut resto = d.padrao_pasta.as_str();
     while let Some(i) = resto.find('{') {
@@ -907,8 +909,8 @@ mod testes {
     fn caminho(c: &str) -> PathBuf {
         c.split('\\').collect()
     }
-    fn valor<'a>(c: &'a Classificacao, faceta: &str) -> Option<&'a str> {
-        c.valores.iter().find(|(f, _)| f == faceta).map(|(_, v)| v.as_str())
+    fn valor<'a>(c: &'a Classificacao, detalhe: &str) -> Option<&'a str> {
+        c.valores.iter().find(|(f, _)| f == detalhe).map(|(_, v)| v.as_str())
     }
 
     #[test]
@@ -922,10 +924,10 @@ mod testes {
     fn pj_guia_no_padrao() {
         let c = pj().classificar(&caminho(r"0123 - EMPRESA EXEMPLO\20_FISCAL\2026\2026-11\2026-11_0123_DAS_GUIA.pdf"));
         assert_eq!(c.situacao, Situacao::NoPadrao, "{}", c.motivo);
-        assert_eq!(valor(&c, "dossie"), Some("0123 - EMPRESA EXEMPLO"));
-        assert_eq!(valor(&c, "tipo_documento"), Some("DAS"));
+        assert_eq!(valor(&c, "gaveta"), Some("0123 - EMPRESA EXEMPLO"));
+        assert_eq!(valor(&c, "tipo_arquivo"), Some("DAS"));
         assert_eq!(valor(&c, "competencia"), Some("2026-11"));
-        assert_eq!(valor(&c, "tipo_arquivo"), Some("GUIA"));
+        assert_eq!(valor(&c, "documento"), Some("GUIA"));
         assert_eq!(valor(&c, "natureza"), Some("Periódico"));
     }
 
@@ -935,13 +937,13 @@ mod testes {
         let c = p.classificar(&caminho(r"0123 - X\20_FISCAL\2026\2026-11\2026-11_0123_DCTFWEB_RECIBO_v2.pdf"));
         assert_eq!(c.situacao, Situacao::NoPadrao, "{}", c.motivo);
         assert_eq!(valor(&c, "versao"), Some("2"));
-        assert_eq!(valor(&c, "detalhe"), None);
+        assert_eq!(valor(&c, "anotacoes"), None);
 
         let c = p.classificar(&caminho(
             r"0123 - X\40_BANCOS\ITAU - 56789\2026\2026-10_0123_EXTRATO_RECEB_ITAU-56789-ULT-20261002.ofx",
         ));
         assert_eq!(c.situacao, Situacao::NoPadrao, "{}", c.motivo);
-        assert_eq!(valor(&c, "detalhe"), Some("ITAU-56789-ULT-20261002"));
+        assert_eq!(valor(&c, "anotacoes"), Some("ITAU-56789-ULT-20261002"));
     }
 
     #[test]
@@ -957,7 +959,7 @@ mod testes {
         assert_eq!(c.situacao, Situacao::NoPadrao, "{}", c.motivo);
         assert_eq!(valor(&c, "data"), Some("2024-03"));
         assert_eq!(valor(&c, "natureza"), Some("Permanente"));
-        assert_eq!(valor(&c, "detalhe"), Some("3A-ALTERACAO"));
+        assert_eq!(valor(&c, "anotacoes"), Some("3A-ALTERACAO"));
     }
 
     #[test]
@@ -985,7 +987,7 @@ mod testes {
 
         let c = p.classificar(&caminho(r"0123 - X\00_PERMANENTE\01_CADASTRO\cartao cnpj.pdf"));
         assert_eq!(c.situacao, Situacao::ForaDoPadrao);
-        assert_eq!(valor(&c, "tipo_documento"), None); // a pasta tem vários tipos possíveis
+        assert_eq!(valor(&c, "tipo_arquivo"), None); // a pasta tem vários tipos possíveis
     }
 
     #[test]
@@ -1009,7 +1011,7 @@ mod testes {
         let b = bib();
         let c = b.classificar(&caminho(r"Normas\LC-214-2025 - Reforma Tributaria do Consumo.pdf"));
         assert_eq!(c.situacao, Situacao::NoPadrao, "{}", c.motivo);
-        assert_eq!(valor(&c, "tipo_documento"), Some("NORMA"));
+        assert_eq!(valor(&c, "tipo_arquivo"), Some("NORMA"));
         assert_eq!(valor(&c, "especie"), Some("LC"));
         assert_eq!(valor(&c, "numero"), Some("214"));
         assert_eq!(valor(&c, "ano"), Some("2025"));
@@ -1029,17 +1031,17 @@ mod testes {
         let c = b.classificar(&caminho(r"Cartilhas\SEBRAE - Guia do MEI.pdf"));
         assert_eq!(c.situacao, Situacao::NoPadrao, "{}", c.motivo);
         assert_eq!(valor(&c, "fonte"), Some("SEBRAE"));
-        assert_eq!(valor(&c, "tipo_documento"), Some("CARTILHA"));
+        assert_eq!(valor(&c, "tipo_arquivo"), Some("CARTILHA"));
     }
 
     #[test]
     fn esquema_com_erro_explica_o_problema() {
         let texto = r#"
-            [acervo]
+            [gabinete]
             codigo = "x"
             nome = "X"
             versao_esquema = 1
-            [[tipo_documento]]
+            [[tipo_arquivo]]
             codigo = "A"
             nome = "A"
             fixos = { natureza = "Talvez" }

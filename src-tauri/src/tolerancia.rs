@@ -31,7 +31,7 @@ pub struct Tolerancia {
 }
 
 impl Tolerancia {
-    /// Junta as abreviações (sigla, significado) de todos os acervos, sem repetir.
+    /// Junta as abreviações (sigla, significado) de todos os gabinetes, sem repetir.
     pub fn nova<'a>(abreviacoes: impl IntoIterator<Item = (&'a str, &'a str)>) -> Tolerancia {
         let mut vistos = HashSet::new();
         let mut pares = Vec::new();

@@ -30,14 +30,14 @@ type PastaVigiada = {
   total_documentos: number;
   situacao: "vigiando" | "erro" | "parada";
   erro: string | null;
-  acervo: string | null;
+  gabinete: string | null;
   erro_esquema: string | null;
   aviso_esquema: string | null;
   situacoes: Record<string, number>;
 };
 type ModeloEsquema = { codigo: string; nome: string };
-type Rotulos = { acervo: string; facetas: Record<string, string>; tipos: Record<string, string> };
-type ValorFicha = { faceta: string; valor: string; origem: string };
+type Rotulos = { gabinete: string; detalhes: Record<string, string>; tipos: Record<string, string> };
+type ValorFicha = { detalhe: string; valor: string; origem: string };
 type Progresso = { analisados: number; caminho_atual: string };
 type ErroArquivo = { caminho: string; mensagem: string };
 type GrupoDuplicado = { hash: string; caminhos: string[] };
@@ -341,8 +341,8 @@ function App() {
     atualizarListas();
   }
 
-  function rotuloFaceta(faceta: string): string {
-    return rotulos?.facetas[faceta] ?? faceta;
+  function rotuloDetalhe(detalhe: string): string {
+    return rotulos?.detalhes[detalhe] ?? detalhe;
   }
 
   return (
@@ -444,11 +444,11 @@ function App() {
                   className={`pasta-cartao ${p.caminho === selecionada ? "selecionada" : ""}`}
                 >
                   <div className="pasta-cartao-icone" aria-hidden="true">
-                    <Icone nome="acervo" tamanho={18} />
+                    <Icone nome="gabinete" tamanho={18} />
                   </div>
                   <div className="pasta-cartao-texto">
                     <div className="pasta-cartao-titulo">
-                      <h3>{p.acervo ?? p.caminho.split(/[\\/]/).pop()}</h3>
+                      <h3>{p.gabinete ?? p.caminho.split(/[\\/]/).pop()}</h3>
                       {p.situacao === "vigiando" && (
                         <span className="selo ok">
                           <span className="ponto" aria-hidden="true" /> Vigiando
@@ -465,7 +465,7 @@ function App() {
                       </span>
                     </div>
                     <span className="caminho">{p.caminho}</span>
-                    {p.acervo && (
+                    {p.gabinete && (
                       <div className="contagens">
                         {SITUACOES.filter((s) => p.situacoes[s.codigo]).map((s) => (
                           <button
@@ -522,7 +522,7 @@ function App() {
                     )}
                   </div>
                   <div className="pasta-cartao-acoes">
-                    {p.acervo && (
+                    {p.gabinete && (
                       <button
                         className="secundario"
                         title="Detalhes e tipos de arquivo deste gabinete"
@@ -531,7 +531,7 @@ function App() {
                         <Icone nome="ajustes" tamanho={14} /> Cadastro do esquema…
                       </button>
                     )}
-                    {!p.acervo && !p.erro_esquema && aplicandoEm !== p.caminho && (
+                    {!p.gabinete && !p.erro_esquema && aplicandoEm !== p.caminho && (
                       <button className="secundario" onClick={() => setAplicandoEm(p.caminho)}>
                         <Icone nome="ajustes" tamanho={14} /> Aplicar esquema…
                       </button>
@@ -677,19 +677,19 @@ function App() {
                           <td>
                             <div className="ficha">
                             {d.ficha
-                              .filter((v) => v.faceta !== "dossie")
+                              .filter((v) => v.detalhe !== "gaveta")
                               .map((v) => (
                                 <span
-                                  key={v.faceta + v.valor}
+                                  key={v.detalhe + v.valor}
                                   className={`valor ${v.origem === "manual" ? "manual" : ""}`}
                                   title={
-                                    (v.faceta === "tipo_documento"
+                                    (v.detalhe === "tipo_arquivo"
                                       ? rotulos.tipos[v.valor] ?? ""
-                                      : rotuloFaceta(v.faceta)) +
+                                      : rotuloDetalhe(v.detalhe)) +
                                     (v.origem === "manual" ? " (manual)" : "")
                                   }
                                 >
-                                  <small>{rotuloFaceta(v.faceta)}</small> {v.valor}
+                                  <small>{rotuloDetalhe(v.detalhe)}</small> {v.valor}
                                 </span>
                               ))}
                             </div>

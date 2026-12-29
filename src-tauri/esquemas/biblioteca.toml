@@ -5,7 +5,7 @@
 # material tem sua pasta, logo abaixo da pasta raiz.
 # ATENÇÃO: os nomes das pastas abaixo são sugestões; ajuste-os aos nomes reais.
 
-[acervo]
+[gabinete]
 codigo = "biblioteca"
 nome = "Biblioteca técnica"
 versao_esquema = 1
@@ -14,58 +14,58 @@ descricao = "Normas, livros, manuais, cartilhas, estudos, apresentações e not�
 [modelo_pastas]
 pastas = ["Normas", "Ebooks e livros", "Manuais e guias", "Cartilhas", "Estudos e artigos", "Apresentações", "Notícias"]
 
-# ============================== Detalhes (facetas) ==============================
+# ============================== Detalhes ==============================
 
-[[faceta]]
+[[detalhe]]
 codigo = "tema"
 nome = "Tema"
 tipo = "hierarquica"
 multipla = true
 novos_valores = true          # sem lista inicial: os temas são criados conforme o uso
 
-[[faceta]]
+[[detalhe]]
 codigo = "especie"
 nome = "Espécie normativa"
 tipo = "lista"
 valores = ["EC", "LC", "Lei", "Decreto", "IN", "Portaria", "Resolução", "Ato Conjunto",
            "Nota Técnica", "Solução de Consulta", "PL"]
 
-[[faceta]]
+[[detalhe]]
 codigo = "orgao"
 nome = "Órgão"
 tipo = "cadastro"
 valores = ["RFB", "CGIBS", "CGSN", "CFC", "CRC", "JUCESP", "Prefeitura de Jundiaí"]
 novos_valores = true
 
-[[faceta]]
+[[detalhe]]
 codigo = "numero"
 nome = "Número"
 tipo = "numero"
 
-[[faceta]]
+[[detalhe]]
 codigo = "ano"
 nome = "Ano"
 tipo = "periodo"
 
-[[faceta]]
+[[detalhe]]
 codigo = "situacao"
 nome = "Situação"
 tipo = "lista"
 valores = ["Vigente", "Alterada", "Revogada", "Projeto"]
 
-[[faceta]]
+[[detalhe]]
 codigo = "fonte"
 nome = "Fonte / autor"
 tipo = "cadastro"
 valores = ["Nibo", "SEBRAE", "Calima", "CFC"]
 novos_valores = true
 
-[[faceta]]
+[[detalhe]]
 codigo = "data"
 nome = "Data de publicação"
 tipo = "data"
 
-[[faceta]]
+[[detalhe]]
 codigo = "titulo"
 nome = "Título / assunto"
 tipo = "texto"
@@ -74,7 +74,7 @@ tipo = "texto"
 
 [[regra_nome]]
 nome = "Norma"
-quando = { tipo_documento = "NORMA" }
+quando = { tipo_arquivo = "NORMA" }
 padrao = "{especie}[-{orgao}]-{numero}-{ano:AAAA} - {titulo}"   # LC-214-2025 - Reforma Tributaria do Consumo.pdf
 
 [[regra_nome]]
@@ -83,37 +83,37 @@ padrao = "{fonte} - {titulo}"                                  # SEBRAE - Guia d
 
 # ============================== Tipos de material ==============================
 
-[[tipo_documento]]
+[[tipo_arquivo]]
 codigo = "NORMA"
 nome = "Norma"
 pasta = 'Normas\**'
 
-[[tipo_documento]]
+[[tipo_arquivo]]
 codigo = "LIVRO"
 nome = "Ebook/Livro"
 pasta = 'Ebooks e livros\**'
 
-[[tipo_documento]]
+[[tipo_arquivo]]
 codigo = "MANUAL"
 nome = "Manual/Guia"
 pasta = 'Manuais e guias\**'
 
-[[tipo_documento]]
+[[tipo_arquivo]]
 codigo = "CARTILHA"
 nome = "Cartilha"
 pasta = 'Cartilhas\**'
 
-[[tipo_documento]]
+[[tipo_arquivo]]
 codigo = "ESTUDO"
 nome = "Estudo/Artigo"
 pasta = 'Estudos e artigos\**'
 
-[[tipo_documento]]
+[[tipo_arquivo]]
 codigo = "APRESENTACAO"
 nome = "Apresentação"
 pasta = 'Apresentações\**'
 
-[[tipo_documento]]
+[[tipo_arquivo]]
 codigo = "NOTICIA"
 nome = "Notícia"
 pasta = 'Notícias\**'

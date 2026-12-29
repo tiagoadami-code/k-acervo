@@ -6,21 +6,21 @@ import Previa from "./Previa";
 import { Icone, type NomeIcone } from "./Icones";
 import { descrever, type Visao, type VisaoComTotal } from "./visoes";
 
-type ValorFicha = { faceta: string; valor: string; origem: string };
+type ValorFicha = { detalhe: string; valor: string; origem: string };
 type Entrada = {
   nome: string;
   caminho: string;
   documentos: number;
   tem_subpastas: boolean;
-  tipo: "dossie" | "especial" | "outra" | "pasta";
+  tipo: "gaveta" | "especial" | "outra" | "pasta";
 };
 type Raiz = {
   pasta: string;
-  acervo: string | null;
-  nome_dossie: string | null;
+  gabinete: string | null;
+  nome_gaveta: string | null;
   documentos: number;
   documentos_na_raiz: number;
-  dossies: Entrada[];
+  gavetas: Entrada[];
 };
 type Arquivo = {
   id: number;
@@ -38,7 +38,7 @@ type Arquivo = {
   /** Só na nuvem (sem cópia no computador). */
   na_nuvem: boolean;
 };
-type Rotulos = { acervo: string; facetas: Record<string, string>; tipos: Record<string, string> };
+type Rotulos = { gabinete: string; detalhes: Record<string, string>; tipos: Record<string, string> };
 
 /** Onde ir, vindo da busca: a pasta vigiada, o caminho do documento e a página achada. */
 export type Destino = { raiz: string; caminho: string; documentoId: number; pagina: number | null };
@@ -160,13 +160,13 @@ export default function Navegacao({
 }: Props) {
   const [raizes, setRaizes] = useState<Raiz[]>([]);
   const [rotulos, setRotulos] = useState<Record<string, Rotulos | null>>({});
-  const [dossie, setDossie] = useState<{ raiz: string; caminho: string } | null>(null);
+  const [gaveta, setGaveta] = useState<{ raiz: string; caminho: string } | null>(null);
   const [filhos, setFilhos] = useState<Record<string, Entrada[]>>({});
   const [abertos, setAbertos] = useState<Set<string>>(new Set());
   const [pasta, setPasta] = useState<string | null>(null);
   const [arquivos, setArquivos] = useState<Arquivo[]>([]);
   const [arquivoSel, setArquivoSel] = useState<number | null>(null);
-  const [filtroDossie, setFiltroDossie] = useState("");
+  const [filtroGaveta, setFiltroGaveta] = useState("");
   const [filtroPasta, setFiltroPasta] = useState("");
   const [filtroArquivo, setFiltroArquivo] = useState("");
   const [somentePdf, setSomentePdf] = useState(() => localStorage.getItem(CHAVE_SOMENTE_PDF) === "1");
@@ -230,7 +230,7 @@ export default function Navegacao({
     [onErro],
   );
 
-  // Raízes (e os nomes das facetas de cada acervo).
+  // Raízes (e os nomes dos detalhes de cada gabinete).
   useEffect(() => {
     invoke<Raiz[]>("navegar_raizes")
       .then(async (r) => {
@@ -273,7 +273,7 @@ export default function Navegacao({
 
   function escolherVisao(id: number) {
     setVisaoSel(id);
-    setDossie(null);
+    setGaveta(null);
     setPasta(null);
     setArquivoSel(null);
     setFiltroArquivo("");
@@ -309,15 +309,15 @@ export default function Navegacao({
 
   // Quando o catálogo muda: recarrega o que está aberto.
   useEffect(() => {
-    if (dossie) carregarFilhos(dossie.caminho);
+    if (gaveta) carregarFilhos(gaveta.caminho);
     abertos.forEach((c) => carregarFilhos(c));
     if (pasta) carregarArquivos(pasta);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [versao]);
 
-  function escolherDossie(raiz: string, caminho: string) {
+  function escolherGaveta(raiz: string, caminho: string) {
     setVisaoSel(null);
-    setDossie({ raiz, caminho });
+    setGaveta({ raiz, caminho });
     setAbertos(new Set());
     setFiltroPasta("");
     setPasta(caminho);
@@ -346,7 +346,7 @@ export default function Navegacao({
     });
   }
 
-  // Abre o dossiê, as pastas do caminho e seleciona o documento.
+  // Abre a gaveta, as pastas do caminho e seleciona o documento.
   async function irPara(destino: Destino) {
     {
       setVisaoSel(null);
@@ -354,14 +354,14 @@ export default function Navegacao({
       const relativo = destino.caminho.slice(destino.raiz.length + 1);
       const partes = relativo.split(sep);
       partes.pop(); // o nome do arquivo
-      const caminhoDossie = partes.length ? destino.raiz + sep + partes[0] : destino.raiz;
-      setDossie({ raiz: destino.raiz, caminho: caminhoDossie });
-      setFiltroDossie("");
+      const caminhoGaveta = partes.length ? destino.raiz + sep + partes[0] : destino.raiz;
+      setGaveta({ raiz: destino.raiz, caminho: caminhoGaveta });
+      setFiltroGaveta("");
       setFiltroPasta("");
       setFiltroArquivo("");
-      await carregarFilhos(caminhoDossie);
+      await carregarFilhos(caminhoGaveta);
       const novos = new Set<string>();
-      let atual = caminhoDossie;
+      let atual = caminhoGaveta;
       for (const p of partes.slice(1, -1)) {
         atual = atual + sep + p;
         novos.add(atual);
@@ -411,34 +411,34 @@ export default function Navegacao({
     window.addEventListener("mouseup", soltar);
   }
 
-  // Lista de dossiês (com "Todo o gabinete" no início de cada pasta vigiada).
-  type ItemDossie = { raiz: Raiz; entrada: Entrada | null; grupo: string | null };
-  const itensDossie: ItemDossie[] = useMemo(() => {
-    const itens: ItemDossie[] = [];
+  // Lista de gavetas (com "Todo o gabinete" no início de cada pasta vigiada).
+  type ItemGaveta = { raiz: Raiz; entrada: Entrada | null; grupo: string | null };
+  const itensGaveta: ItemGaveta[] = useMemo(() => {
+    const itens: ItemGaveta[] = [];
     const algum = raizes.some((r) => r.pasta === gabinete);
     for (const r of raizes) {
       if (algum && r.pasta !== gabinete) continue;
       itens.push({ raiz: r, entrada: null, grupo: null });
       let grupoAnterior = "";
-      for (const e of r.dossies) {
-        if (!casa(e.nome, filtroDossie)) continue;
+      for (const e of r.gavetas) {
+        if (!casa(e.nome, filtroGaveta)) continue;
         const grupo =
-          e.tipo === "especial" ? "Especiais" : e.tipo === "outra" ? "Outras pastas" : (r.nome_dossie ?? "Pastas");
+          e.tipo === "especial" ? "Especiais" : e.tipo === "outra" ? "Outras pastas" : (r.nome_gaveta ?? "Pastas");
         itens.push({ raiz: r, entrada: e, grupo: grupo !== grupoAnterior ? grupo : null });
         grupoAnterior = grupo;
       }
     }
     return itens;
-  }, [raizes, filtroDossie, gabinete]);
+  }, [raizes, filtroGaveta, gabinete]);
 
   // Árvore de pastas, achatada na ordem da tela.
   type ItemPasta = { entrada: Entrada; nivel: number };
   const itensPasta: ItemPasta[] = useMemo(() => {
-    if (!dossie) return [];
-    const nomeDossie = dossie.caminho.slice(pai(dossie.caminho).length + 1) || dossie.caminho;
+    if (!gaveta) return [];
+    const nomeGaveta = gaveta.caminho.slice(pai(gaveta.caminho).length + 1) || gaveta.caminho;
     const raizItem: Entrada = {
-      nome: dossie.caminho === dossie.raiz ? "Todo o gabinete" : nomeDossie,
-      caminho: dossie.caminho,
+      nome: gaveta.caminho === gaveta.raiz ? "Todo o gabinete" : nomeGaveta,
+      caminho: gaveta.caminho,
       documentos: 0,
       tem_subpastas: true,
       tipo: "pasta",
@@ -455,9 +455,9 @@ export default function Navegacao({
         if (abertos.has(f.caminho) || (filtroPasta && temCasamento(f.caminho))) descer(f.caminho, nivel + 1);
       }
     }
-    descer(dossie.caminho, 1);
+    descer(gaveta.caminho, 1);
     return itens;
-  }, [dossie, filhos, abertos, filtroPasta]);
+  }, [gaveta, filhos, abertos, filtroPasta]);
 
   const arquivosVisiveis = useMemo(
     () => arquivos.filter((a) => casa(a.nome, filtroArquivo) && (!somentePdf || /\.pdf$/i.test(a.nome))),
@@ -467,20 +467,20 @@ export default function Navegacao({
   const raizDe = (caminho: string) =>
     raizes.find((r) => caminho.startsWith(r.pasta + separador(r.pasta)))?.pasta ?? null;
   const raizArquivo = arquivo ? raizDe(arquivo.caminho) : null;
-  const rot = dossie ? rotulos[dossie.raiz] : raizArquivo ? rotulos[raizArquivo] : null;
+  const rot = gaveta ? rotulos[gaveta.raiz] : raizArquivo ? rotulos[raizArquivo] : null;
   const visao = visoes.find((v) => v.id === visaoSel) ?? null;
   // Onde o documento está, a partir da pasta vigiada (para as listas das visões).
   const localDe = (caminho: string) => {
     const r = raizDe(caminho);
     const p = pai(caminho);
-    return r ? p.slice(r.length + 1) || (rotulos[r]?.acervo ?? "") : p;
+    return r ? p.slice(r.length + 1) || (rotulos[r]?.gabinete ?? "") : p;
   };
-  const visoesVisiveis = visoes.filter((v) => casa(v.nome, filtroDossie));
-  const rotuloFaceta = (f: string) => {
-    for (const r of Object.values(rotulos)) if (r?.facetas[f]) return r.facetas[f];
+  const visoesVisiveis = visoes.filter((v) => casa(v.nome, filtroGaveta));
+  const rotuloDetalhe = (f: string) => {
+    for (const r of Object.values(rotulos)) if (r?.detalhes[f]) return r.detalhes[f];
     return f;
   };
-  const nomeAcervo = (p: string) => rotulos[p]?.acervo ?? p.split(/[\\/]/).pop() ?? p;
+  const nomeGabinete = (p: string) => rotulos[p]?.gabinete ?? p.split(/[\\/]/).pop() ?? p;
 
   async function executar(comando: "abrir_documento" | "mostrar_na_pasta", id: number) {
     try {
@@ -491,18 +491,18 @@ export default function Navegacao({
   }
 
   // Teclado: ↑ ↓ escolhem, → e Enter avançam, ← volta.
-  function teclasDossie(e: React.KeyboardEvent) {
-    // Primeiro as visões, depois os dossiês.
+  function teclasGaveta(e: React.KeyboardEvent) {
+    // Primeiro as visões, depois as gavetas.
     const nv = visoesVisiveis.length;
     const i =
       visaoSel !== null
         ? visoesVisiveis.findIndex((v) => v.id === visaoSel)
-        : nv + itensDossie.findIndex((x) => (x.entrada?.caminho ?? x.raiz.pasta) === dossie?.caminho);
+        : nv + itensGaveta.findIndex((x) => (x.entrada?.caminho ?? x.raiz.pasta) === gaveta?.caminho);
     const ir = (j: number) => {
-      j = Math.max(0, Math.min(nv + itensDossie.length - 1, j));
+      j = Math.max(0, Math.min(nv + itensGaveta.length - 1, j));
       if (j < nv) return escolherVisao(visoesVisiveis[j].id);
-      const x = itensDossie[j - nv];
-      if (x) escolherDossie(x.raiz.pasta, x.entrada?.caminho ?? x.raiz.pasta);
+      const x = itensGaveta[j - nv];
+      if (x) escolherGaveta(x.raiz.pasta, x.entrada?.caminho ?? x.raiz.pasta);
     };
     if (e.key === "ArrowDown") (e.preventDefault(), ir(i + 1));
     else if (e.key === "ArrowUp") (e.preventDefault(), ir(i - 1));
@@ -548,15 +548,15 @@ export default function Navegacao({
   useEffect(() => {
     for (const a of areas) a.current?.querySelector(".escolhido")?.scrollIntoView({ block: "nearest" });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dossie, pasta, arquivoSel, visaoSel]);
+  }, [gaveta, pasta, arquivoSel, visaoSel]);
 
   // Barra de gabinetes: escolher um mostra só as gavetas dele (a escolha fica guardada).
   const gabineteValido = raizes.some((r) => r.pasta === gabinete);
   function escolherGabinete(p: string) {
     setGabinete(p);
     localStorage.setItem(CHAVE_GABINETE, p);
-    setFiltroDossie("");
-    if (p && dossie?.raiz !== p && visaoSel === null) escolherDossie(p, p);
+    setFiltroGaveta("");
+    if (p && gaveta?.raiz !== p && visaoSel === null) escolherGaveta(p, p);
   }
 
   // Caminho ativo no topo da janela: Gabinete › Gaveta › pastas, cada trecho clicável.
@@ -564,10 +564,10 @@ export default function Navegacao({
   const trechos: Trecho[] = [];
   if (visao) {
     trechos.push({ nome: "Visões" }, { nome: visao.nome, classe: "longo" });
-  } else if (dossie) {
-    const { raiz, caminho: cg } = dossie;
+  } else if (gaveta) {
+    const { raiz, caminho: cg } = gaveta;
     const sep = separador(raiz);
-    trechos.push({ nome: nomeAcervo(raiz), titulo: raiz, acao: () => escolherDossie(raiz, raiz) });
+    trechos.push({ nome: nomeGabinete(raiz), titulo: raiz, acao: () => escolherGaveta(raiz, raiz) });
     if (cg !== raiz)
       trechos.push({ nome: cg.slice(pai(cg).length + 1) || cg, titulo: cg, classe: "longo", acao: () => escolherPasta(cg) });
     if (pasta && pasta.startsWith(cg + sep)) {
@@ -644,7 +644,7 @@ export default function Navegacao({
           <span className="barra-gabinetes-rotulo">Gabinetes:</span>
           {[
             { pasta: "", nome: "Todos" },
-            ...raizes.map((r) => ({ pasta: r.pasta, nome: r.acervo ?? nomeAcervo(r.pasta) })),
+            ...raizes.map((r) => ({ pasta: r.pasta, nome: r.gabinete ?? nomeGabinete(r.pasta) })),
           ].map((g) => {
             const ligado = g.pasta ? gabinete === g.pasta : !gabineteValido;
             return (
@@ -663,52 +663,52 @@ export default function Navegacao({
         </div>
       )}
       <div className="nav-areas" ref={medirAreas} style={{ gridTemplateColumns: colunas }}>
-        {/* 1. Dossiês */}
+        {/* 1. Gavetas */}
         <div className="nav-area">
           <div className="nav-cabeca">
-            <h3>{raizes.length === 1 && raizes[0].nome_dossie ? `${raizes[0].nome_dossie}s` : "Gavetas"}</h3>
-            <span className="contagem">{contar(itensDossie.filter((x) => x.entrada).length, "gaveta", "gavetas")}</span>
+            <h3>{raizes.length === 1 && raizes[0].nome_gaveta ? `${raizes[0].nome_gaveta}s` : "Gavetas"}</h3>
+            <span className="contagem">{contar(itensGaveta.filter((x) => x.entrada).length, "gaveta", "gavetas")}</span>
           </div>
           <input
             className="nav-filtro"
             placeholder="Filtrar…"
-            value={filtroDossie}
-            onChange={(e) => setFiltroDossie(e.target.value)}
+            value={filtroGaveta}
+            onChange={(e) => setFiltroGaveta(e.target.value)}
           />
-          <div className="nav-lista" tabIndex={0} ref={areas[0]} onKeyDown={teclasDossie}>
+          <div className="nav-lista" tabIndex={0} ref={areas[0]} onKeyDown={teclasGaveta}>
             {visoesVisiveis.length > 0 && <div className="nav-grupo raiz">Visões</div>}
             {visoesVisiveis.map((v) => (
               <div
                 key={`visao-${v.id}`}
                 className={`nav-item visao ${visaoSel === v.id ? "escolhido" : ""}`}
                 onClick={() => escolherVisao(v.id)}
-                title={descrever(v.filtros, rotuloFaceta, nomeAcervo).join(" · ")}
+                title={descrever(v.filtros, rotuloDetalhe, nomeGabinete).join(" · ")}
               >
                 <Icone nome="visao" className="icone" cheio={visaoSel === v.id} />
                 <span className="nome">{v.nome}</span>
                 <span className="qtd">{v.total}</span>
               </div>
             ))}
-            {itensDossie.map((x) => {
+            {itensGaveta.map((x) => {
               const caminho = x.entrada?.caminho ?? x.raiz.pasta;
-              const escolhido = dossie?.caminho === caminho;
+              const escolhido = gaveta?.caminho === caminho;
               return (
                 <div key={caminho}>
                   {x.entrada === null && (
                     <div className="nav-grupo raiz" title={x.raiz.pasta}>
-                      {x.raiz.acervo ?? x.raiz.pasta.split(/[\\/]/).pop()}
+                      {x.raiz.gabinete ?? x.raiz.pasta.split(/[\\/]/).pop()}
                     </div>
                   )}
                   {x.grupo && <div className="nav-grupo">{x.grupo}</div>}
                   <div
                     className={`nav-item ${escolhido ? "escolhido" : ""} ${x.entrada?.tipo ?? "todo"}`}
-                    onClick={() => escolherDossie(x.raiz.pasta, caminho)}
+                    onClick={() => escolherGaveta(x.raiz.pasta, caminho)}
                     title={caminho}
                   >
                     {x.entrada ? (
                       <Icone nome={escolhido ? "pastaAberta" : "pasta"} className="icone pasta-icone" cheio={escolhido} />
                     ) : (
-                      <Icone nome="acervo" className="icone" cheio={escolhido} />
+                      <Icone nome="gabinete" className="icone" cheio={escolhido} />
                     )}
                     <span className="nome">{x.entrada ? x.entrada.nome : "Todo o gabinete"}</span>
                     <span className="qtd">{x.entrada ? x.entrada.documentos : x.raiz.documentos}</span>
@@ -724,17 +724,17 @@ export default function Navegacao({
         <div className="nav-area">
           <div className="nav-cabeca">
             <h3>{visao ? "Visão" : "Pastas"}</h3>
-            {dossie && !visao && (
+            {gaveta && !visao && (
               <span className="contagem">{contar(itensPasta.length - 1, "pasta", "pastas")}</span>
             )}
           </div>
-          {dossie && !visao && (
-            <div className="nav-ativa" title={dossie.caminho}>
-              <small>{dossie.caminho === dossie.raiz ? "Gabinete" : "Gaveta ativa"}</small>
+          {gaveta && !visao && (
+            <div className="nav-ativa" title={gaveta.caminho}>
+              <small>{gaveta.caminho === gaveta.raiz ? "Gabinete" : "Gaveta ativa"}</small>
               <strong>
-                {dossie.caminho === dossie.raiz
-                  ? nomeAcervo(dossie.raiz)
-                  : dossie.caminho.slice(pai(dossie.caminho).length + 1) || dossie.caminho}
+                {gaveta.caminho === gaveta.raiz
+                  ? nomeGabinete(gaveta.raiz)
+                  : gaveta.caminho.slice(pai(gaveta.caminho).length + 1) || gaveta.caminho}
               </strong>
             </div>
           )}
@@ -743,7 +743,7 @@ export default function Navegacao({
             placeholder="Filtrar pastas abertas…"
             value={filtroPasta}
             onChange={(e) => setFiltroPasta(e.target.value)}
-            disabled={!dossie}
+            disabled={!gaveta}
             hidden={!!visao}
           />
           <div className="nav-lista" tabIndex={0} ref={areas[1]} onKeyDown={teclasPasta}>
@@ -775,10 +775,10 @@ export default function Navegacao({
                 )}
                 <p className="dica">Busca salva: os documentos aparecem onde estiverem, em qualquer pasta.</p>
                 <ul className="visao-descricao">
-                  {descrever(visao.filtros, rotuloFaceta, nomeAcervo).map((d) => (
+                  {descrever(visao.filtros, rotuloDetalhe, nomeGabinete).map((d) => (
                     <li key={d}>{d}</li>
                   ))}
-                  {descrever(visao.filtros, rotuloFaceta, nomeAcervo).length === 0 && <li>Todos os documentos</li>}
+                  {descrever(visao.filtros, rotuloDetalhe, nomeGabinete).length === 0 && <li>Todos os documentos</li>}
                 </ul>
                 <p>
                   <strong>{totalVisao}</strong> documento{totalVisao === 1 ? "" : "s"}
@@ -796,7 +796,7 @@ export default function Navegacao({
                 </div>
               </div>
             )}
-            {!dossie && !visao && <p className="vazio">Escolha uma gaveta.</p>}
+            {!gaveta && !visao && <p className="vazio">Escolha uma gaveta.</p>}
             {itensPasta.map(({ entrada: e, nivel }) => {
               const aberto = nivel === 0 || abertos.has(e.caminho);
               return (
@@ -967,11 +967,11 @@ export default function Navegacao({
               <table className="tabela-detalhe">
                 <tbody>
                   {arquivo.ficha.map((v) => (
-                    <tr key={v.faceta + v.valor}>
-                      <th>{rot?.facetas[v.faceta] ?? v.faceta}</th>
+                    <tr key={v.detalhe + v.valor}>
+                      <th>{rot?.detalhes[v.detalhe] ?? v.detalhe}</th>
                       <td>
                         <span className={`valor ${v.origem === "manual" ? "manual" : ""}`}>{v.valor}</span>
-                        {v.faceta === "tipo_documento" && rot?.tipos[v.valor] && (
+                        {v.detalhe === "tipo_arquivo" && rot?.tipos[v.valor] && (
                           <small> {rot.tipos[v.valor]}</small>
                         )}
                       </td>

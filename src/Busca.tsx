@@ -13,7 +13,7 @@ import {
   type VisaoComTotal,
 } from "./visoes";
 
-type ValorFicha = { faceta: string; valor: string; origem: string };
+type ValorFicha = { detalhe: string; valor: string; origem: string };
 type Encontrado = {
   id: number;
   caminho: string;
@@ -31,13 +31,13 @@ type Contagem = { valor: string; quantidade: number };
 type Resultado = {
   total: number;
   documentos: Encontrado[];
-  facetas: Record<string, Contagem[]>;
+  detalhes: Record<string, Contagem[]>;
   situacoes: Contagem[];
   pastas: Contagem[];
   formatos: Contagem[];
   leituras: Contagem[];
-  rotulos: { facetas: Record<string, string>; tipos: Record<string, string> };
-  acervos: Record<string, string>;
+  rotulos: { detalhes: Record<string, string>; tipos: Record<string, string> };
+  gabinetes: Record<string, string>;
   pelo_nome: number;
   pelo_conteudo: number;
   /** O que a tolerância acrescentou: abreviações e palavras parecidas. */
@@ -45,8 +45,8 @@ type Resultado = {
 };
 const LIMITE = 200;
 const VALORES_VISIVEIS = 8;
-/** Facetas que aparecem primeiro nos filtros. */
-const PRIMEIRAS = ["tipo_documento", "dossie"];
+/** Detalhes que aparecem primeiro nos filtros. */
+const PRIMEIRAS = ["tipo_arquivo", "gaveta"];
 
 /** Trecho do conteúdo, com as palavras achadas (entre \u0001 e \u0002) destacadas. */
 function Trecho({ texto }: { texto: string }) {
@@ -181,22 +181,22 @@ const TelaBusca = forwardRef<BuscaRef, Props>(function TelaBusca(
     lista.current?.children[selecionado]?.scrollIntoView({ block: "nearest" });
   }, [selecionado]);
 
-  const rotuloFaceta = (f: string) => resultado?.rotulos.facetas[f] ?? f;
+  const rotuloDetalhe = (f: string) => resultado?.rotulos.detalhes[f] ?? f;
   const temFiltro =
     filtros.pasta !== null ||
     filtros.situacao !== null ||
     filtros.formato !== null ||
     filtros.leitura !== null ||
-    Object.keys(filtros.facetas).length > 0;
+    Object.keys(filtros.detalhes).length > 0;
 
-  function alternarValor(faceta: string, valor: string) {
+  function alternarValor(detalhe: string, valor: string) {
     setFiltros((f) => {
-      const atuais = f.facetas[faceta] ?? [];
+      const atuais = f.detalhes[detalhe] ?? [];
       const novos = atuais.includes(valor) ? atuais.filter((v) => v !== valor) : [...atuais, valor];
-      const facetas = { ...f.facetas };
-      if (novos.length) facetas[faceta] = novos;
-      else delete facetas[faceta];
-      return { ...f, facetas };
+      const detalhes = { ...f.detalhes };
+      if (novos.length) detalhes[detalhe] = novos;
+      else delete detalhes[detalhe];
+      return { ...f, detalhes };
     });
   }
 
@@ -226,12 +226,12 @@ const TelaBusca = forwardRef<BuscaRef, Props>(function TelaBusca(
     }
   }
 
-  const facetasOrdenadas = resultado
-    ? Object.keys(resultado.facetas).sort((a, b) => {
+  const detalhesOrdenadas = resultado
+    ? Object.keys(resultado.detalhes).sort((a, b) => {
         const pa = PRIMEIRAS.indexOf(a);
         const pb = PRIMEIRAS.indexOf(b);
         if (pa >= 0 || pb >= 0) return (pa < 0 ? 99 : pa) - (pb < 0 ? 99 : pb);
-        return rotuloFaceta(a).localeCompare(rotuloFaceta(b), "pt-BR");
+        return rotuloDetalhe(a).localeCompare(rotuloDetalhe(b), "pt-BR");
       })
     : [];
 
@@ -368,7 +368,7 @@ const TelaBusca = forwardRef<BuscaRef, Props>(function TelaBusca(
         <div className="filtros-ativos">
           {filtros.pasta !== null && (
             <span className="filtro-ativo" onClick={() => setFiltros((f) => ({ ...f, pasta: null }))}>
-              Gabinete: {resultado?.acervos[filtros.pasta] ?? filtros.pasta} <Icone nome="fechar" tamanho={11} />
+              Gabinete: {resultado?.gabinetes[filtros.pasta] ?? filtros.pasta} <Icone nome="fechar" tamanho={11} />
             </span>
           )}
           {filtros.situacao !== null && (
@@ -389,10 +389,10 @@ const TelaBusca = forwardRef<BuscaRef, Props>(function TelaBusca(
               Conteúdo: {LEITURAS[filtros.leitura] ?? filtros.leitura} <Icone nome="fechar" tamanho={11} />
             </span>
           )}
-          {Object.entries(filtros.facetas).flatMap(([faceta, valores]) =>
+          {Object.entries(filtros.detalhes).flatMap(([detalhe, valores]) =>
             valores.map((v) => (
-              <span key={faceta + v} className="filtro-ativo" onClick={() => alternarValor(faceta, v)}>
-                {rotuloFaceta(faceta)}: {v} <Icone nome="fechar" tamanho={11} />
+              <span key={detalhe + v} className="filtro-ativo" onClick={() => alternarValor(detalhe, v)}>
+                {rotuloDetalhe(detalhe)}: {v} <Icone nome="fechar" tamanho={11} />
               </span>
             )),
           )}
@@ -405,7 +405,7 @@ const TelaBusca = forwardRef<BuscaRef, Props>(function TelaBusca(
                 situacao: null,
                 formato: null,
                 leitura: null,
-                facetas: {},
+                detalhes: {},
               }))
             }
           >
@@ -426,7 +426,7 @@ const TelaBusca = forwardRef<BuscaRef, Props>(function TelaBusca(
                   resultado.pastas,
                   (v) => filtros.pasta === v,
                   (v) => setFiltros((f) => ({ ...f, pasta: f.pasta === v ? null : v })),
-                  (v) => resultado.acervos[v] ?? v.split(/[\\/]/).pop() ?? v,
+                  (v) => resultado.gabinetes[v] ?? v.split(/[\\/]/).pop() ?? v,
                   (v) => v,
                 )
               : null}
@@ -454,15 +454,15 @@ const TelaBusca = forwardRef<BuscaRef, Props>(function TelaBusca(
               (v) => setFiltros((f) => ({ ...f, leitura: f.leitura === v ? null : v })),
               (v) => LEITURAS[v] ?? v,
             )}
-            {facetasOrdenadas.map((faceta) =>
+            {detalhesOrdenadas.map((detalhe) =>
               grupo(
-                rotuloFaceta(faceta),
-                faceta,
-                resultado.facetas[faceta],
-                (v) => (filtros.facetas[faceta] ?? []).includes(v),
-                (v) => alternarValor(faceta, v),
+                rotuloDetalhe(detalhe),
+                detalhe,
+                resultado.detalhes[detalhe],
+                (v) => (filtros.detalhes[detalhe] ?? []).includes(v),
+                (v) => alternarValor(detalhe, v),
                 (v) => v,
-                (v) => (faceta === "tipo_documento" ? resultado.rotulos.tipos[v] ?? "" : ""),
+                (v) => (detalhe === "tipo_arquivo" ? resultado.rotulos.tipos[v] ?? "" : ""),
               ),
             )}
           </aside>
@@ -510,7 +510,7 @@ const TelaBusca = forwardRef<BuscaRef, Props>(function TelaBusca(
                           )}
                         </div>
                         <span className="caminho" title={d.caminho}>
-                          {resultado.acervos[d.pasta] ? `${resultado.acervos[d.pasta]} · ` : ""}
+                          {resultado.gabinetes[d.pasta] ? `${resultado.gabinetes[d.pasta]} · ` : ""}
                           {pastas}
                         </span>
                         {d.trecho && (
@@ -526,18 +526,18 @@ const TelaBusca = forwardRef<BuscaRef, Props>(function TelaBusca(
                         )}
                         <div className="ficha">
                           {d.ficha
-                            .filter((v) => v.faceta !== "dossie")
+                            .filter((v) => v.detalhe !== "gaveta")
                             .map((v) => (
                               <span
-                                key={v.faceta + v.valor}
+                                key={v.detalhe + v.valor}
                                 className={`valor ${v.origem === "manual" ? "manual" : ""}`}
                                 title={
-                                  v.faceta === "tipo_documento"
+                                  v.detalhe === "tipo_arquivo"
                                     ? resultado.rotulos.tipos[v.valor] ?? ""
                                     : ""
                                 }
                               >
-                                <small>{rotuloFaceta(v.faceta)}</small> {v.valor}
+                                <small>{rotuloDetalhe(v.detalhe)}</small> {v.valor}
                               </span>
                             ))}
                         </div>

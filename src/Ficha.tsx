@@ -4,7 +4,7 @@ import { ask } from "@tauri-apps/plugin-dialog";
 import { Icone } from "./Icones";
 
 type Opcao = { valor: string; rotulo: string };
-type FacetaFicha = {
+type DetalheFicha = {
   codigo: string;
   nome: string;
   tipo: string;
@@ -15,8 +15,8 @@ type FacetaFicha = {
   manuais: string[];
   editavel: boolean;
 };
-type Ficha = { documento_id: number; caminho: string; acervo: string; facetas: FacetaFicha[] };
-type Alteracao = { faceta: string; valores: string[] | null };
+type Ficha = { documento_id: number; caminho: string; gabinete: string; detalhes: DetalheFicha[] };
+type Alteracao = { detalhe: string; valores: string[] | null };
 
 const DICAS: Record<string, string> = {
   data: "AAAA-MM-DD",
@@ -28,17 +28,17 @@ const DICAS: Record<string, string> = {
 /** Opção da lista que abre o campo de texto. */
 const OUTRO = "\u0000outro";
 
-const efetivos = (f: FacetaFicha) => (f.manuais.length ? f.manuais : f.automaticos);
+const efetivos = (f: DetalheFicha) => (f.manuais.length ? f.manuais : f.automaticos);
 
 type Props = { documentoId: number; onFechar: () => void; onSalvo: () => void };
 
 export default function TelaFicha({ documentoId, onFechar, onSalvo }: Props) {
   const [ficha, setFicha] = useState<Ficha | null>(null);
-  /** Facetas em edição → valores digitados. */
+  /** Detalhes em edição → valores digitados. */
   const [edicao, setEdicao] = useState<Record<string, string[]>>({});
-  /** Facetas que voltam ao automático ao salvar. */
+  /** Detalhes que voltam ao automático ao salvar. */
   const [voltar, setVoltar] = useState<string[]>([]);
-  /** Campos (faceta:posição) em que se escolheu "Outro valor…". */
+  /** Campos (detalhe:posição) em que se escolheu "Outro valor…". */
   const [outros, setOutros] = useState<string[]>([]);
   const [erro, setErro] = useState<string | null>(null);
   const [mensagem, setMensagem] = useState<string | null>(null);
@@ -49,7 +49,7 @@ export default function TelaFicha({ documentoId, onFechar, onSalvo }: Props) {
 
   const alterado = Object.keys(edicao).length > 0 || voltar.length > 0;
 
-  function editar(f: FacetaFicha) {
+  function editar(f: DetalheFicha) {
     setMensagem(null);
     setVoltar((l) => l.filter((c) => c !== f.codigo));
     const atuais = efetivos(f);
@@ -71,11 +71,11 @@ export default function TelaFicha({ documentoId, onFechar, onSalvo }: Props) {
   async function salvar() {
     if (!ficha) return;
     const alteracoes: Alteracao[] = [
-      ...Object.entries(edicao).map(([faceta, valores]) => ({
-        faceta,
+      ...Object.entries(edicao).map(([detalhe, valores]) => ({
+        detalhe,
         valores: valores.map((v) => v.trim()).filter(Boolean),
       })),
-      ...voltar.map((faceta) => ({ faceta, valores: null })),
+      ...voltar.map((detalhe) => ({ detalhe, valores: null })),
     ];
     setErro(null);
     try {
@@ -104,11 +104,11 @@ export default function TelaFicha({ documentoId, onFechar, onSalvo }: Props) {
     onFechar();
   }
 
-  function campo(f: FacetaFicha, valor: string, i: number) {
+  function campo(f: DetalheFicha, valor: string, i: number) {
     const aoMudar = (v: string) => mudar(f.codigo, i, v);
     const chave = `${f.codigo}:${i}`;
     if (f.opcoes.length > 0) {
-      // Lista de escolha; "Outro valor…" abre um campo de texto (se a faceta aceitar).
+      // Lista de escolha; "Outro valor…" abre um campo de texto (se o detalhe aceitar).
       const naLista = f.opcoes.some((o) => o.valor === valor);
       const outro = f.aceita_novos && (outros.includes(chave) || (valor !== "" && !naLista));
       return (
@@ -165,7 +165,7 @@ export default function TelaFicha({ documentoId, onFechar, onSalvo }: Props) {
       <div className="cadastro ficha-tela">
         <header className="cadastro-topo">
           <div>
-            <h2>Ficha do documento{ficha ? ` — ${ficha.acervo}` : ""}</h2>
+            <h2>Ficha do documento{ficha ? ` — ${ficha.gabinete}` : ""}</h2>
             {ficha && <span className="caminho">{ficha.caminho}</span>}
           </div>
           {/* Salvar e Cancelar no cabeçalho, como no Stitch. Cancelar descarta (com confirmação) e fecha. */}
@@ -189,7 +189,7 @@ export default function TelaFicha({ documentoId, onFechar, onSalvo }: Props) {
           {ficha && (
             <table className="tabela-ficha">
               <tbody>
-                {ficha.facetas.map((f) => {
+                {ficha.detalhes.map((f) => {
                   const emEdicao = edicao[f.codigo];
                   const volta = voltar.includes(f.codigo);
                   const valores = efetivos(f);
@@ -235,7 +235,7 @@ export default function TelaFicha({ documentoId, onFechar, onSalvo }: Props) {
                             {valores.map((v) => (
                               <span key={v} className={`valor ${f.manuais.length ? "manual" : ""}`}>
                                 {v}
-                                {f.tipo === "tipo_documento" && (
+                                {f.tipo === "tipo_arquivo" && (
                                   <small> {f.opcoes.find((o) => o.valor === v)?.rotulo}</small>
                                 )}
                               </span>

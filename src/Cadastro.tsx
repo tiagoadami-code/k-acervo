@@ -3,11 +3,11 @@ import { invoke } from "@tauri-apps/api/core";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { Icone } from "./Icones";
 
-type TipoFaceta = "lista" | "hierarquica" | "data" | "periodo" | "texto" | "numero" | "cadastro";
-type FacetaCadastro = {
+type TipoDetalhe = "lista" | "hierarquica" | "data" | "periodo" | "texto" | "numero" | "cadastro";
+type DetalheCadastro = {
   codigo: string;
   nome: string;
-  tipo: TipoFaceta;
+  tipo: TipoDetalhe;
   valores: string[];
   multipla: boolean;
   novos_valores: boolean;
@@ -25,9 +25,9 @@ type TipoCadastro = {
 };
 type Abreviacao = { sigla: string; significado: string };
 type Cadastro = {
-  acervo: string;
+  gabinete: string;
   versao: string;
-  facetas: FacetaCadastro[];
+  detalhes: DetalheCadastro[];
   tipos: TipoCadastro[];
   abreviacoes: Abreviacao[];
   sugeridas: Abreviacao[];
@@ -35,7 +35,7 @@ type Cadastro = {
   copias_anteriores: number;
 };
 
-const TIPOS_FACETA: { codigo: TipoFaceta; nome: string }[] = [
+const TIPOS_DETALHE: { codigo: TipoDetalhe; nome: string }[] = [
   { codigo: "lista", nome: "Lista fechada" },
   { codigo: "hierarquica", nome: "Lista hierárquica" },
   { codigo: "cadastro", nome: "Cadastro" },
@@ -44,11 +44,11 @@ const TIPOS_FACETA: { codigo: TipoFaceta; nome: string }[] = [
   { codigo: "texto", nome: "Texto" },
   { codigo: "numero", nome: "Número" },
 ];
-const nomeTipoFaceta = (t: TipoFaceta) => TIPOS_FACETA.find((x) => x.codigo === t)?.nome ?? t;
-const temLista = (t: TipoFaceta) => t === "lista" || t === "hierarquica" || t === "cadastro";
+const nomeTipoDetalhe = (t: TipoDetalhe) => TIPOS_DETALHE.find((x) => x.codigo === t)?.nome ?? t;
+const temLista = (t: TipoDetalhe) => t === "lista" || t === "hierarquica" || t === "cadastro";
 
 /** "Órgão emissor" → "orgao_emissor" (código usado no arquivo de esquema). */
-function codigoDeFaceta(nome: string): string {
+function codigoDeDetalhe(nome: string): string {
   return nome
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
@@ -78,16 +78,16 @@ function compararAlfabetica(a: string, b: string): number {
 
 export default function TelaCadastro({ pasta, onFechar, onSalvo }: Props) {
   const [original, setOriginal] = useState<Cadastro | null>(null);
-  const [facetas, setFacetas] = useState<FacetaCadastro[]>([]);
+  const [detalhes, setDetalhes] = useState<DetalheCadastro[]>([]);
   const [tipos, setTipos] = useState<TipoCadastro[]>([]);
   const [abreviacoes, setAbreviacoes] = useState<Abreviacao[]>([]);
   const [novaAbrev, setNovaAbrev] = useState<Abreviacao>({ sigla: "", significado: "" });
-  const [aba, setAba] = useState<"facetas" | "tipos" | "abreviacoes">("facetas");
-  const [facetaSel, setFacetaSel] = useState<string | null>(null);
+  const [aba, setAba] = useState<"detalhes" | "tipos" | "abreviacoes">("detalhes");
+  const [detalheSel, setDetalheSel] = useState<string | null>(null);
   const [novoValor, setNovoValor] = useState("");
   const [filtroTipos, setFiltroTipos] = useState("");
   const [novoTipo, setNovoTipo] = useState({ codigo: "", nome: "", pasta: "" });
-  const [novaFaceta, setNovaFaceta] = useState<{ nome: string; tipo: TipoFaceta } | null>(null);
+  const [novoDetalhe, setNovoDetalhe] = useState<{ nome: string; tipo: TipoDetalhe } | null>(null);
   const [erro, setErro] = useState<string | null>(null);
   const [mensagem, setMensagem] = useState<string | null>(null);
   const [ocupado, setOcupado] = useState(false);
@@ -96,11 +96,11 @@ export default function TelaCadastro({ pasta, onFechar, onSalvo }: Props) {
     try {
       const c = await invoke<Cadastro>("ler_cadastro", { pasta });
       setOriginal(c);
-      setFacetas(structuredClone(c.facetas));
+      setDetalhes(structuredClone(c.detalhes));
       setTipos(structuredClone(c.tipos));
       setAbreviacoes(structuredClone(c.abreviacoes ?? []));
-      setFacetaSel((atual) =>
-        atual && c.facetas.some((f) => f.codigo === atual) ? atual : c.facetas[0]?.codigo ?? null,
+      setDetalheSel((atual) =>
+        atual && c.detalhes.some((f) => f.codigo === atual) ? atual : c.detalhes[0]?.codigo ?? null,
       );
     } catch (e) {
       setErro(String(e));
@@ -114,20 +114,20 @@ export default function TelaCadastro({ pasta, onFechar, onSalvo }: Props) {
   const alterado = useMemo(
     () =>
       original !== null &&
-      (JSON.stringify(facetas) !== JSON.stringify(original.facetas) ||
+      (JSON.stringify(detalhes) !== JSON.stringify(original.detalhes) ||
         JSON.stringify(tipos) !== JSON.stringify(original.tipos) ||
         JSON.stringify(abreviacoes) !== JSON.stringify(original.abreviacoes ?? [])),
-    [facetas, tipos, abreviacoes, original],
+    [detalhes, tipos, abreviacoes, original],
   );
 
-  const uso = (faceta: string, valor: string) => original?.uso[faceta]?.[valor] ?? 0;
-  const faceta = facetas.find((f) => f.codigo === facetaSel) ?? null;
-  const facetaExiste = (codigo: string) => original?.facetas.some((f) => f.codigo === codigo);
+  const uso = (detalhe: string, valor: string) => original?.uso[detalhe]?.[valor] ?? 0;
+  const detalhe = detalhes.find((f) => f.codigo === detalheSel) ?? null;
+  const detalheExiste = (codigo: string) => original?.detalhes.some((f) => f.codigo === codigo);
   const tipoExiste = (codigo: string) => original?.tipos.some((t) => t.codigo === codigo);
-  const facetasDeData = facetas.filter((f) => f.tipo === "data" || f.tipo === "periodo");
+  const detalhesDeData = detalhes.filter((f) => f.tipo === "data" || f.tipo === "periodo");
 
-  function mudarFaceta(codigo: string, mudanca: Partial<FacetaCadastro>) {
-    setFacetas((lista) => lista.map((f) => (f.codigo === codigo ? { ...f, ...mudanca } : f)));
+  function mudarDetalhe(codigo: string, mudanca: Partial<DetalheCadastro>) {
+    setDetalhes((lista) => lista.map((f) => (f.codigo === codigo ? { ...f, ...mudanca } : f)));
   }
 
   function mudarTipo(codigo: string, mudanca: Partial<TipoCadastro>) {
@@ -135,25 +135,25 @@ export default function TelaCadastro({ pasta, onFechar, onSalvo }: Props) {
   }
 
   function incluirValor() {
-    if (!faceta) return;
+    if (!detalhe) return;
     const v = novoValor.trim();
     if (!v) return;
     const igual = (a: string) =>
       a.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase() ===
       v.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
-    if (faceta.valores.some(igual)) {
+    if (detalhe.valores.some(igual)) {
       setErro(`O valor "${v}" já está na lista.`);
       return;
     }
     setErro(null);
-    mudarFaceta(faceta.codigo, { valores: [...faceta.valores, v] });
+    mudarDetalhe(detalhe.codigo, { valores: [...detalhe.valores, v] });
     setNovoValor("");
   }
 
   async function excluirValor(indice: number) {
-    if (!faceta) return;
-    const valor = faceta.valores[indice];
-    const n = uso(faceta.codigo, valor);
+    if (!detalhe) return;
+    const valor = detalhe.valores[indice];
+    const n = uso(detalhe.codigo, valor);
     if (n > 0) {
       const ok = await ask(
         `O valor "${valor}" aparece na ficha de ${contar(n)}.\n\n` +
@@ -163,11 +163,11 @@ export default function TelaCadastro({ pasta, onFechar, onSalvo }: Props) {
       );
       if (!ok) return;
     }
-    mudarFaceta(faceta.codigo, { valores: faceta.valores.filter((_, i) => i !== indice) });
+    mudarDetalhe(detalhe.codigo, { valores: detalhe.valores.filter((_, i) => i !== indice) });
   }
 
   /** Valores com a posição no arquivo, na ordem em que a ficha os mostra. */
-  function ordemDosValores(f: FacetaCadastro): [string, number][] {
+  function ordemDosValores(f: DetalheCadastro): [string, number][] {
     const pares = f.valores.map((v, i) => [v, i] as [string, number]);
     // Valor recém-incluído (vazio) fica no fim, para ser digitado.
     return f.manter_ordem
@@ -176,33 +176,33 @@ export default function TelaCadastro({ pasta, onFechar, onSalvo }: Props) {
   }
 
   function moverValor(indice: number, passo: number) {
-    if (!faceta) return;
+    if (!detalhe) return;
     const destino = indice + passo;
-    if (destino < 0 || destino >= faceta.valores.length) return;
-    const valores = [...faceta.valores];
+    if (destino < 0 || destino >= detalhe.valores.length) return;
+    const valores = [...detalhe.valores];
     [valores[indice], valores[destino]] = [valores[destino], valores[indice]];
-    mudarFaceta(faceta.codigo, { valores });
+    mudarDetalhe(detalhe.codigo, { valores });
   }
 
-  function criarFaceta() {
-    if (!novaFaceta) return;
-    const nome = novaFaceta.nome.trim();
-    const codigo = codigoDeFaceta(nome);
+  function criarDetalhe() {
+    if (!novoDetalhe) return;
+    const nome = novoDetalhe.nome.trim();
+    const codigo = codigoDeDetalhe(nome);
     if (!nome || !codigo) {
       setErro("Dê um nome ao detalhe novo.");
       return;
     }
-    if (facetas.some((f) => f.codigo === codigo) || ["dossie", "tipo_documento", "referencia"].includes(codigo)) {
+    if (detalhes.some((f) => f.codigo === codigo) || ["gaveta", "tipo_arquivo", "referencia"].includes(codigo)) {
       setErro(`Já existe um detalhe com o código "${codigo}". Escolha outro nome.`);
       return;
     }
     setErro(null);
-    setFacetas((lista) => [
+    setDetalhes((lista) => [
       ...lista,
       {
         codigo,
         nome,
-        tipo: novaFaceta.tipo,
+        tipo: novoDetalhe.tipo,
         valores: [],
         multipla: false,
         novos_valores: false,
@@ -210,11 +210,11 @@ export default function TelaCadastro({ pasta, onFechar, onSalvo }: Props) {
         descricao: "",
       },
     ]);
-    setFacetaSel(codigo);
-    setNovaFaceta(null);
+    setDetalheSel(codigo);
+    setNovoDetalhe(null);
   }
 
-  async function excluirFaceta(f: FacetaCadastro) {
+  async function excluirDetalhe(f: DetalheCadastro) {
     const n = Object.values(original?.uso[f.codigo] ?? {}).reduce((a, b) => a + b, 0);
     const ok = await ask(
       `Excluir o detalhe "${f.nome}" do esquema?` +
@@ -223,9 +223,9 @@ export default function TelaCadastro({ pasta, onFechar, onSalvo }: Props) {
       { title: "K-Acervo", kind: "warning", okLabel: "Excluir detalhe", cancelLabel: "Cancelar" },
     );
     if (!ok) return;
-    const resto = facetas.filter((x) => x.codigo !== f.codigo);
-    setFacetas(resto);
-    setFacetaSel(resto[0]?.codigo ?? null);
+    const resto = detalhes.filter((x) => x.codigo !== f.codigo);
+    setDetalhes(resto);
+    setDetalheSel(resto[0]?.codigo ?? null);
   }
 
   function incluirTipo() {
@@ -278,7 +278,7 @@ export default function TelaCadastro({ pasta, onFechar, onSalvo }: Props) {
   );
 
   async function excluirTipo(t: TipoCadastro) {
-    const n = uso("tipo_documento", t.codigo);
+    const n = uso("tipo_arquivo", t.codigo);
     const ok = await ask(
       `Excluir o tipo de arquivo ${t.codigo} (${t.nome}) do esquema?` +
         (n ? `\n\nHá ${contar(n)} deste tipo no catálogo; eles passarão a aparecer como fora do padrão.` : "") +
@@ -294,7 +294,7 @@ export default function TelaCadastro({ pasta, onFechar, onSalvo }: Props) {
     setMensagem(null);
     setOcupado(true);
     try {
-      const cadastro = { facetas, tipos, abreviacoes };
+      const cadastro = { detalhes, tipos, abreviacoes };
       const args = { pasta, versao: original.versao, cadastro };
       const previa = await invoke<string[]>("salvar_cadastro", { ...args, soPrevia: true });
       if (previa.length === 0) {
@@ -330,7 +330,7 @@ export default function TelaCadastro({ pasta, onFechar, onSalvo }: Props) {
       cancelLabel: "Continuar editando",
     });
     if (ok && original) {
-      setFacetas(structuredClone(original.facetas));
+      setDetalhes(structuredClone(original.detalhes));
       setTipos(structuredClone(original.tipos));
       setAbreviacoes(structuredClone(original.abreviacoes ?? []));
       setErro(null);
@@ -387,7 +387,7 @@ export default function TelaCadastro({ pasta, onFechar, onSalvo }: Props) {
       <div className="cadastro">
         <header className="cadastro-topo">
           <div>
-            <h2>Cadastro do esquema{original ? ` — ${original.acervo}` : ""}</h2>
+            <h2>Cadastro do esquema{original ? ` — ${original.gabinete}` : ""}</h2>
             <span className="caminho">{pasta}</span>
           </div>
           {/* Ações no cabeçalho, como nas Configurações do Stitch. Salvar mostra a prévia e pede confirmação. */}
@@ -415,7 +415,7 @@ export default function TelaCadastro({ pasta, onFechar, onSalvo }: Props) {
         <nav className="cadastro-categorias" aria-label="Partes do esquema">
           {(
             [
-              ["facetas", "etiqueta", "Detalhes", facetas.length],
+              ["detalhes", "etiqueta", "Detalhes", detalhes.length],
               ["tipos", "documento", "Tipos de arquivo", tipos.length],
               ["abreviacoes", "lupa", "Abreviações", abreviacoes.length],
             ] as const
@@ -436,53 +436,53 @@ export default function TelaCadastro({ pasta, onFechar, onSalvo }: Props) {
         <div className="cadastro-corpo">
           {!original && !erro && <p className="vazio">Lendo o esquema…</p>}
 
-          {original && aba === "facetas" && (
+          {original && aba === "detalhes" && (
             <section className="secao-cartao">
             <div className="secao-cabeca">
               <h3>Detalhes</h3>
               <p className="dica">As dimensões de classificação dos documentos deste gabinete e os valores de cada lista.</p>
             </div>
-            <div className="facetas-grade">
-              <aside className="facetas-lista">
+            <div className="detalhes-grade">
+              <aside className="detalhes-lista">
                 <ul>
-                  {facetas.map((f) => (
+                  {detalhes.map((f) => (
                     <li
                       key={f.codigo}
-                      className={f.codigo === facetaSel ? "selecionada" : ""}
-                      onClick={() => setFacetaSel(f.codigo)}
+                      className={f.codigo === detalheSel ? "selecionada" : ""}
+                      onClick={() => setDetalheSel(f.codigo)}
                     >
                       <strong>{f.nome}</strong>
                       <small>
-                        {nomeTipoFaceta(f.tipo)}
+                        {nomeTipoDetalhe(f.tipo)}
                         {temLista(f.tipo) &&
                           ` · ${f.valores.length} ${f.valores.length === 1 ? "valor" : "valores"}`}
-                        {!facetaExiste(f.codigo) && " · nova"}
+                        {!detalheExiste(f.codigo) && " · nova"}
                       </small>
                     </li>
                   ))}
                 </ul>
-                {novaFaceta ? (
-                  <div className="nova-faceta">
+                {novoDetalhe ? (
+                  <div className="nova-detalhe">
                     <input
                       autoFocus
                       placeholder="Nome do detalhe"
-                      value={novaFaceta.nome}
-                      onChange={(e) => setNovaFaceta({ ...novaFaceta, nome: e.target.value })}
-                      onKeyDown={(e) => e.key === "Enter" && criarFaceta()}
+                      value={novoDetalhe.nome}
+                      onChange={(e) => setNovoDetalhe({ ...novoDetalhe, nome: e.target.value })}
+                      onKeyDown={(e) => e.key === "Enter" && criarDetalhe()}
                     />
                     <select
-                      value={novaFaceta.tipo}
+                      value={novoDetalhe.tipo}
                       onChange={(e) =>
-                        setNovaFaceta({ ...novaFaceta, tipo: e.target.value as TipoFaceta })
+                        setNovoDetalhe({ ...novoDetalhe, tipo: e.target.value as TipoDetalhe })
                       }
                     >
-                      {TIPOS_FACETA.map((t) => (
+                      {TIPOS_DETALHE.map((t) => (
                         <option key={t.codigo} value={t.codigo}>{t.nome}</option>
                       ))}
                     </select>
                     <div className="acoes">
-                      <button onClick={criarFaceta}>Incluir</button>
-                      <button className="discreto" onClick={() => setNovaFaceta(null)}>
+                      <button onClick={criarDetalhe}>Incluir</button>
+                      <button className="discreto" onClick={() => setNovoDetalhe(null)}>
                         Cancelar
                       </button>
                     </div>
@@ -490,52 +490,52 @@ export default function TelaCadastro({ pasta, onFechar, onSalvo }: Props) {
                 ) : (
                   <button
                     className="secundario"
-                    onClick={() => setNovaFaceta({ nome: "", tipo: "lista" })}
+                    onClick={() => setNovoDetalhe({ nome: "", tipo: "lista" })}
                   >
                     <Icone nome="mais" tamanho={13} /> Novo detalhe
                   </button>
                 )}
               </aside>
 
-              {faceta && (
-                <section className="faceta-detalhe">
+              {detalhe && (
+                <section className="detalhe-edicao">
                   <label>
                     Nome
                     <input
-                      value={faceta.nome}
-                      onChange={(e) => mudarFaceta(faceta.codigo, { nome: e.target.value })}
+                      value={detalhe.nome}
+                      onChange={(e) => mudarDetalhe(detalhe.codigo, { nome: e.target.value })}
                     />
                   </label>
                   <p className="dica">
-                    Código no arquivo: <code>{faceta.codigo}</code> · Tipo:{" "}
-                    {nomeTipoFaceta(faceta.tipo)}
+                    Código no arquivo: <code>{detalhe.codigo}</code> · Tipo:{" "}
+                    {nomeTipoDetalhe(detalhe.tipo)}
                   </p>
                   <label>
                     Descrição
                     <textarea
                       rows={2}
-                      value={faceta.descricao}
-                      onChange={(e) => mudarFaceta(faceta.codigo, { descricao: e.target.value })}
+                      value={detalhe.descricao}
+                      onChange={(e) => mudarDetalhe(detalhe.codigo, { descricao: e.target.value })}
                     />
                   </label>
 
-                  {temLista(faceta.tipo) ? (
+                  {temLista(detalhe.tipo) ? (
                     <>
                       <div className="opcoes">
                         <label className="marcar">
                           <input
                             type="checkbox"
-                            checked={faceta.multipla}
-                            onChange={(e) => mudarFaceta(faceta.codigo, { multipla: e.target.checked })}
+                            checked={detalhe.multipla}
+                            onChange={(e) => mudarDetalhe(detalhe.codigo, { multipla: e.target.checked })}
                           />
                           Aceita vários valores no mesmo documento
                         </label>
                         <label className="marcar">
                           <input
                             type="checkbox"
-                            checked={faceta.novos_valores}
+                            checked={detalhe.novos_valores}
                             onChange={(e) =>
-                              mudarFaceta(faceta.codigo, { novos_valores: e.target.checked })
+                              mudarDetalhe(detalhe.codigo, { novos_valores: e.target.checked })
                             }
                           />
                           Aceita valores fora da lista
@@ -543,38 +543,38 @@ export default function TelaCadastro({ pasta, onFechar, onSalvo }: Props) {
                         <label className="marcar" title="Sem esta marca, as listas de escolha aparecem em ordem alfabética">
                           <input
                             type="checkbox"
-                            checked={faceta.manter_ordem}
+                            checked={detalhe.manter_ordem}
                             onChange={(e) =>
-                              mudarFaceta(faceta.codigo, { manter_ordem: e.target.checked })
+                              mudarDetalhe(detalhe.codigo, { manter_ordem: e.target.checked })
                             }
                           />
                           Manter a ordem da lista (em vez da alfabética)
                         </label>
                       </div>
-                      <h3>Valores ({faceta.valores.length})</h3>
-                      {faceta.tipo === "hierarquica" && (
+                      <h3>Valores ({detalhe.valores.length})</h3>
+                      {detalhe.tipo === "hierarquica" && (
                         <p className="dica">
                           Use " &gt; " para os níveis. Ex.: Tributário &gt; Consumo &gt; IBS/CBS
                         </p>
                       )}
-                      {faceta.valores.length === 0 && (
+                      {detalhe.valores.length === 0 && (
                         <p className="vazio">Nenhum valor na lista ainda.</p>
                       )}
                       <ol className="valores">
-                        {ordemDosValores(faceta).map(([v, i]) => (
+                        {ordemDosValores(detalhe).map(([v, i]) => (
                           <li key={i}>
                             <input
                               value={v}
                               onChange={(e) => {
-                                const valores = [...faceta.valores];
+                                const valores = [...detalhe.valores];
                                 valores[i] = e.target.value;
-                                mudarFaceta(faceta.codigo, { valores });
+                                mudarDetalhe(detalhe.codigo, { valores });
                               }}
                             />
                             <span className="uso">
-                              {uso(faceta.codigo, v) ? contar(uso(faceta.codigo, v)) : ""}
+                              {uso(detalhe.codigo, v) ? contar(uso(detalhe.codigo, v)) : ""}
                             </span>
-                            {faceta.manter_ordem && (
+                            {detalhe.manter_ordem && (
                               <>
                                 <button className="discreto" title="Subir" onClick={() => moverValor(i, -1)}>↑</button>
                                 <button className="discreto" title="Descer" onClick={() => moverValor(i, 1)}>↓</button>
@@ -601,7 +601,7 @@ export default function TelaCadastro({ pasta, onFechar, onSalvo }: Props) {
                   )}
 
                   <div className="perigo">
-                    <button className="discreto" onClick={() => excluirFaceta(faceta)}>
+                    <button className="discreto" onClick={() => excluirDetalhe(detalhe)}>
                       Excluir este detalhe…
                     </button>
                   </div>
@@ -680,7 +680,7 @@ export default function TelaCadastro({ pasta, onFechar, onSalvo }: Props) {
                           onChange={(e) => mudarTipo(t.codigo, { data_que_vale: e.target.value })}
                         >
                           <option value="">Padrão</option>
-                          {facetasDeData.map((f) => (
+                          {detalhesDeData.map((f) => (
                             <option key={f.codigo} value={f.codigo}>{f.nome}</option>
                           ))}
                         </select>
@@ -693,7 +693,7 @@ export default function TelaCadastro({ pasta, onFechar, onSalvo }: Props) {
                           onChange={(e) => mudarTipo(t.codigo, { validade: e.target.value })}
                         />
                       </td>
-                      <td className="numero">{uso("tipo_documento", t.codigo) || ""}</td>
+                      <td className="numero">{uso("tipo_arquivo", t.codigo) || ""}</td>
                       <td>
                         <button className="discreto" onClick={() => excluirTipo(t)}>Excluir</button>
                       </td>

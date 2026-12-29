@@ -7,7 +7,7 @@
 //! 3. Varre só as subpastas onde houve mudança, com a mesma reconciliação pelo hash da
 //!    varredura manual. Como a varredura só lê, nada nos arquivos é alterado.
 
-use crate::acervo::{self, EstadoEsquema, Esquemas};
+use crate::gabinete::{self, EstadoEsquema, Esquemas};
 use crate::esquema::ARQUIVO_ESQUEMA;
 use crate::varredura::{self, Resumo};
 use notify::event::{AccessKind, EventKind, MetadataKind, ModifyKind};
@@ -109,7 +109,7 @@ impl Vigia {
                                 let erro = match (&estado, conn.lock()) {
                                     (EstadoEsquema::ComErro(e), _) => Some(e.clone()),
                                     (_, Ok(mut c)) => {
-                                        acervo::atualizar_fichas(&mut c, &raiz, &estado, None).err()
+                                        gabinete::atualizar_fichas(&mut c, &raiz, &estado, None).err()
                                     }
                                     (_, Err(e)) => Some(e.to_string()),
                                 };
@@ -142,7 +142,7 @@ impl Vigia {
                                         Some(false) => (esquemas.obter(&raiz), None),
                                         None => (esquemas.obter(&raiz), Some(&r.alterados[..])),
                                     };
-                                    let _ = acervo::atualizar_fichas(&mut c, &raiz, &estado, ids);
+                                    let _ = gabinete::atualizar_fichas(&mut c, &raiz, &estado, ids);
                                 }
                                 resumos
                             },

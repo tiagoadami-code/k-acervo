@@ -1,13 +1,14 @@
 //! Núcleo do K-Acervo: liga as telas ao catálogo, à varredura, ao vigia e aos esquemas.
 
-mod acervo;
 mod busca;
 mod cadastro;
 mod catalogo;
 mod conteudo;
 mod esquema;
 mod ficha;
+mod gabinete;
 mod navegacao;
+mod nomes_antigos;
 mod tolerancia;
 mod previa;
 mod varredura;
@@ -26,7 +27,7 @@ struct Estado {
     conn: Arc<Mutex<Connection>>,
     arquivo: PathBuf,
     vigia: vigia::Vigia,
-    esquemas: Arc<acervo::Esquemas>,
+    esquemas: Arc<gabinete::Esquemas>,
     leitor: conteudo::Leitor,
     /// O PDFium, compartilhado entre a leitura do conteúdo e a pré-visualização.
     pdf: Arc<conteudo::LeitorPdf>,
@@ -39,10 +40,10 @@ struct PastaVigiada {
     /// "vigiando", "erro" ou "parada".
     situacao: &'static str,
     erro: Option<String>,
-    /// Nome do acervo, se a pasta tem esquema.
-    acervo: Option<String>,
+    /// Nome do gabinete, se a pasta tem esquema.
+    gabinete: Option<String>,
     erro_esquema: Option<String>,
-    /// Aviso sobre o esquema (ex.: a pasta vigiada parece ser um dossiê).
+    /// Aviso sobre o esquema (ex.: a pasta vigiada parece ser uma gaveta).
     aviso_esquema: Option<String>,
     /// Documentos por situação perante o esquema (no_padrao, fora_do_padrao...).
     situacoes: std::collections::BTreeMap<String, i64>,
@@ -96,12 +97,12 @@ fn listar_pastas_vigiadas(estado: State<'_, Estado>) -> Result<Vec<PastaVigiada>
                 None => ("parada", None),
             };
             let raiz = std::path::Path::new(&caminho);
-            let (acervo, erro_esquema, aviso_esquema) = match estado.esquemas.obter(raiz) {
-                acervo::EstadoEsquema::Sem => (None, None, None),
-                acervo::EstadoEsquema::Carregado(e) => {
+            let (gabinete, erro_esquema, aviso_esquema) = match estado.esquemas.obter(raiz) {
+                gabinete::EstadoEsquema::Sem => (None, None, None),
+                gabinete::EstadoEsquema::Carregado(e) => {
                     (Some(e.nome().to_string()), None, e.aviso_raiz(raiz))
                 }
-                acervo::EstadoEsquema::ComErro(e) => (None, Some(e), None),
+                gabinete::EstadoEsquema::ComErro(e) => (None, Some(e), None),
             };
             let situacoes =
                 catalogo::contagem_situacoes(&conn, &varredura::prefixo_da_pasta(&caminho))
@@ -111,7 +112,7 @@ fn listar_pastas_vigiadas(estado: State<'_, Estado>) -> Result<Vec<PastaVigiada>
                 total_documentos: total,
                 situacao,
                 erro,
-                acervo,
+                gabinete,
                 erro_esquema,
                 aviso_esquema,
                 situacoes,
@@ -187,7 +188,7 @@ async fn varrer_pasta(
             }
         })?;
         let estado_esquema = esquemas.recarregar(std::path::Path::new(&resumo.pasta));
-        acervo::atualizar_fichas(&mut conn, std::path::Path::new(&resumo.pasta), &estado_esquema, None)?;
+        gabinete::atualizar_fichas(&mut conn, std::path::Path::new(&resumo.pasta), &estado_esquema, None)?;
         leitor.avisar();
         Ok(resumo)
     })
@@ -216,7 +217,7 @@ fn modelos_esquema() -> Vec<ModeloEsquema> {
     m
 }
 
-/// Aviso a mostrar antes de aplicar o modelo na pasta (ex.: a pasta parece ser um dossiê).
+/// Aviso a mostrar antes de aplicar o modelo na pasta (ex.: a pasta parece ser uma gaveta).
 #[tauri::command]
 fn aviso_modelo_esquema(pasta: String, modelo: String) -> Option<String> {
     let (_, _, texto) = esquema::MODELOS.iter().find(|(c, _, _)| *c == modelo)?;
@@ -236,15 +237,15 @@ fn aplicar_modelo_esquema(
         .find(|(c, _, _)| *c == modelo)
         .ok_or("Modelo de esquema desconhecido")?;
     let raiz = std::path::Path::new(&pasta);
-    acervo::criar_esquema(raiz, texto)?;
+    gabinete::criar_esquema(raiz, texto)?;
     reler_esquema(estado, pasta)
 }
 
-/// Nomes das facetas e dos tipos de documento do esquema da pasta (para a tela).
+/// Nomes dos detalhes e dos tipos de arquivo do esquema da pasta (para a tela).
 #[tauri::command]
 fn rotulos_esquema(estado: State<'_, Estado>, pasta: String) -> Option<esquema::Rotulos> {
     match estado.esquemas.obter(std::path::Path::new(&pasta)) {
-        acervo::EstadoEsquema::Carregado(e) => Some(e.rotulos()),
+        gabinete::EstadoEsquema::Carregado(e) => Some(e.rotulos()),
         _ => None,
     }
 }
@@ -258,7 +259,7 @@ fn pasta_copias(estado: &Estado) -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("esquemas_anteriores"))
 }
 
-/// Facetas e tipos de documento do esquema da pasta, com a contagem de uso de cada valor.
+/// Detalhes e tipos de arquivo do esquema da pasta, com a contagem de uso de cada valor.
 #[tauri::command]
 fn ler_cadastro(estado: State<'_, Estado>, pasta: String) -> Result<cadastro::Cadastro, String> {
     let mut c = cadastro::ler_da_pasta(std::path::Path::new(&pasta), &pasta_copias(&estado))?;
@@ -293,7 +294,7 @@ fn desfazer_cadastro(estado: State<'_, Estado>, pasta: String) -> Result<(), Str
     reler_esquema(estado, pasta)
 }
 
-/// Pasta vigiada (raiz do acervo) que contém o documento, e o caminho dele.
+/// Pasta vigiada (raiz do gabinete) que contém o documento, e o caminho dele.
 fn raiz_do_documento(conn: &Connection, documento_id: i64) -> Result<PathBuf, String> {
     let caminho: String = conn
         .query_row("SELECT caminho FROM documento WHERE id = ?1", [documento_id], |l| l.get(0))
@@ -306,15 +307,15 @@ fn raiz_do_documento(conn: &Connection, documento_id: i64) -> Result<PathBuf, St
         .ok_or_else(|| "O documento não está numa pasta vigiada.".to_string())
 }
 
-/// Ficha do documento, com todas as facetas do esquema do acervo.
+/// Ficha do documento, com todos os detalhes do esquema do gabinete.
 #[tauri::command]
 fn ler_ficha(estado: State<'_, Estado>, documento_id: i64) -> Result<ficha::Ficha, String> {
     let conn = estado.conn.lock().map_err(|e| e.to_string())?;
     let raiz = raiz_do_documento(&conn, documento_id)?;
     match estado.esquemas.obter(&raiz) {
-        acervo::EstadoEsquema::Carregado(e) => ficha::montar(&conn, documento_id, &e),
-        acervo::EstadoEsquema::ComErro(e) => Err(e),
-        acervo::EstadoEsquema::Sem => Err("Esta pasta não tem esquema: aplique um esquema antes \
+        gabinete::EstadoEsquema::Carregado(e) => ficha::montar(&conn, documento_id, &e),
+        gabinete::EstadoEsquema::ComErro(e) => Err(e),
+        gabinete::EstadoEsquema::Sem => Err("Esta pasta não tem esquema: aplique um esquema antes \
                                            de editar a ficha."
             .into()),
     }
@@ -332,15 +333,15 @@ fn salvar_ficha(
     let estado_esquema = estado.esquemas.obter(&raiz);
     ficha::salvar(&mut conn, documento_id, &raiz, &estado_esquema, &alteracoes)?;
     match &estado_esquema {
-        acervo::EstadoEsquema::Carregado(e) => ficha::montar(&conn, documento_id, e),
+        gabinete::EstadoEsquema::Carregado(e) => ficha::montar(&conn, documento_id, e),
         _ => Err("Esquema indisponível".into()),
     }
 }
 
-/// Troca a pasta vigiada pela pasta acima dela (quando a vigiada é um dossiê): leva o arquivo
+/// Troca a pasta vigiada pela pasta acima dela (quando a vigiada é uma gaveta): leva o arquivo
 /// de esquema para cima (sem substituir outro) e para de vigiar a pasta. A tela pede confirmação
 /// antes e, em seguida, inclui a pasta acima com `adicionar_pasta`. Devolve a pasta acima e um
-/// aviso, se o esquema do dossiê ficou onde estava.
+/// aviso, se o esquema da gaveta ficou onde estava.
 #[tauri::command]
 fn trocar_pela_pasta_acima(
     estado: State<'_, Estado>,
@@ -360,9 +361,9 @@ fn trocar_pela_pasta_acima(
             }
         }
     }
-    let (acima, resultado) = acervo::levar_esquema_para_cima(&raiz)?;
+    let (acima, resultado) = gabinete::levar_esquema_para_cima(&raiz)?;
     let aviso = match resultado {
-        acervo::EsquemaLevado::PastaAcimaJaTinha => Some(format!(
+        gabinete::EsquemaLevado::PastaAcimaJaTinha => Some(format!(
             "A pasta acima já tinha esquema, e ele foi mantido. O {} que estava na gaveta \
              ficou lá (o app o ignora); você pode apagá-lo pelo Explorador.",
             esquema::ARQUIVO_ESQUEMA
@@ -377,10 +378,10 @@ fn trocar_pela_pasta_acima(
 struct ResultadoBusca {
     #[serde(flatten)]
     resultado: busca::Resultado,
-    /// Nomes das facetas e dos tipos de documento de todos os acervos.
+    /// Nomes dos detalhes e dos tipos de arquivo de todos os gabinetes.
     rotulos: esquema::Rotulos,
-    /// Pasta vigiada → nome do acervo.
-    acervos: std::collections::BTreeMap<String, String>,
+    /// Pasta vigiada → nome do gabinete.
+    gabinetes: std::collections::BTreeMap<String, String>,
 }
 
 /// Busca por nome, ficha e conteúdo em todas as pastas vigiadas (ou numa), com filtros e contagens.
@@ -394,27 +395,27 @@ fn buscar(
     let pastas = catalogo::pastas_vigiadas(&conn).map_err(|e| e.to_string())?;
     let resultado = busca::buscar_com(&conn, &filtros, &pastas, limite, &tolerancia_dos_esquemas(&estado, &pastas)).map_err(|e| e.to_string())?;
     let mut rotulos = esquema::Rotulos {
-        acervo: String::new(),
-        facetas: Default::default(),
+        gabinete: String::new(),
+        detalhes: Default::default(),
         tipos: Default::default(),
     };
-    let mut acervos = std::collections::BTreeMap::new();
+    let mut gabinetes = std::collections::BTreeMap::new();
     for p in &pastas {
-        if let acervo::EstadoEsquema::Carregado(e) = estado.esquemas.obter(std::path::Path::new(p)) {
+        if let gabinete::EstadoEsquema::Carregado(e) = estado.esquemas.obter(std::path::Path::new(p)) {
             let r = e.rotulos();
-            for (k, v) in r.facetas {
-                rotulos.facetas.entry(k).or_insert(v);
+            for (k, v) in r.detalhes {
+                rotulos.detalhes.entry(k).or_insert(v);
             }
             for (k, v) in r.tipos {
                 rotulos.tipos.entry(k).or_insert(v);
             }
-            acervos.insert(p.clone(), r.acervo);
+            gabinetes.insert(p.clone(), r.gabinete);
         }
     }
-    Ok(ResultadoBusca { resultado, rotulos, acervos })
+    Ok(ResultadoBusca { resultado, rotulos, gabinetes })
 }
 
-/// Navegação: cada pasta vigiada (acervo) com os seus dossiês.
+/// Navegação: cada pasta vigiada (gabinete) com as suas gavetas.
 #[tauri::command]
 fn navegar_raizes(estado: State<'_, Estado>) -> Result<Vec<navegacao::Raiz>, String> {
     let conn = estado.conn.lock().map_err(|e| e.to_string())?;
@@ -426,7 +427,7 @@ fn navegar_raizes(estado: State<'_, Estado>) -> Result<Vec<navegacao::Raiz>, Str
             continue;
         }
         let esquema = match estado.esquemas.obter(caminho) {
-            acervo::EstadoEsquema::Carregado(e) => Some(e),
+            gabinete::EstadoEsquema::Carregado(e) => Some(e),
             _ => None,
         };
         raizes.push(navegacao::raiz(&conn, caminho, esquema.as_deref())?);
@@ -451,12 +452,12 @@ fn navegar_subpastas(estado: State<'_, Estado>, pasta: String) -> Result<Vec<nav
     navegacao::subpastas(&conn, std::path::Path::new(&pasta), |_| "pasta")
 }
 
-/// Abreviações de todos os acervos vigiados, para a busca.
+/// Abreviações de todos os gabinetes vigiados, para a busca.
 fn tolerancia_dos_esquemas(estado: &Estado, pastas: &[String]) -> tolerancia::Tolerancia {
     let esquemas: Vec<_> = pastas
         .iter()
         .filter_map(|p| match estado.esquemas.obter(std::path::Path::new(p)) {
-            acervo::EstadoEsquema::Carregado(e) => Some(e),
+            gabinete::EstadoEsquema::Carregado(e) => Some(e),
             _ => None,
         })
         .collect();
@@ -650,11 +651,11 @@ fn responder_previa(app: &tauri::AppHandle, pedido: &tauri::http::Request<Vec<u8
 fn reler_esquema(estado: State<'_, Estado>, pasta: String) -> Result<(), String> {
     let raiz = std::path::Path::new(&pasta);
     let estado_esquema = estado.esquemas.recarregar(raiz);
-    if let acervo::EstadoEsquema::ComErro(e) = &estado_esquema {
+    if let gabinete::EstadoEsquema::ComErro(e) = &estado_esquema {
         return Err(e.clone());
     }
     let mut conn = estado.conn.lock().map_err(|e| e.to_string())?;
-    acervo::atualizar_fichas(&mut conn, raiz, &estado_esquema, None).map(|_| ())
+    gabinete::atualizar_fichas(&mut conn, raiz, &estado_esquema, None).map(|_| ())
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -677,7 +678,7 @@ pub fn run() {
             let arquivo = pasta_dados.join("catalogo.db");
             let conn = Arc::new(Mutex::new(catalogo::abrir(&arquivo)?));
 
-            let esquemas: Arc<acervo::Esquemas> = Arc::default();
+            let esquemas: Arc<gabinete::Esquemas> = Arc::default();
             // Leitura do conteúdo em segundo plano. O PDFium (pdfium.dll) é instalado junto
             // com o aplicativo, na pasta dos recursos.
             // O PDFium só pode ser carregado uma vez: a leitura e a pré-visualização o dividem.

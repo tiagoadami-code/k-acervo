@@ -6,7 +6,7 @@ export type Filtros = {
   situacao: string | null;
   formato: string | null;
   leitura: string | null;
-  facetas: Record<string, string[]>;
+  detalhes: Record<string, string[]>;
 };
 
 export type Visao = { id: number; nome: string; filtros: Filtros };
@@ -18,7 +18,7 @@ export const FILTROS_VAZIOS: Filtros = {
   situacao: null,
   formato: null,
   leitura: null,
-  facetas: {},
+  detalhes: {},
 };
 
 export const SITUACOES: Record<string, { nome: string; classe: string }> = {
@@ -47,32 +47,32 @@ export function mesmosFiltros(a: Filtros, b: Filtros) {
       f.situacao,
       f.formato,
       f.leitura,
-      Object.keys(f.facetas)
+      Object.keys(f.detalhes)
         .sort()
-        .map((k) => [k, [...f.facetas[k]].sort()]),
+        .map((k) => [k, [...f.detalhes[k]].sort()]),
     ]);
   return chave(a) === chave(b);
 }
 
 /** Filtros completos (o catálogo pode devolver campos ausentes como null). */
 export function completar(f: Partial<Filtros> | null | undefined): Filtros {
-  return { ...FILTROS_VAZIOS, ...(f ?? {}), facetas: { ...(f?.facetas ?? {}) } };
+  return { ...FILTROS_VAZIOS, ...(f ?? {}), detalhes: { ...(f?.detalhes ?? {}) } };
 }
 
 /** Descrição curta, em partes: "texto: das", "Tipo de arquivo: DAS"... */
 export function descrever(
   f: Filtros,
-  rotuloFaceta: (f: string) => string,
-  nomeAcervo: (pasta: string) => string,
+  rotuloDetalhe: (f: string) => string,
+  nomeGabinete: (pasta: string) => string,
 ): string[] {
   const partes: string[] = [];
   if (f.texto.trim()) partes.push(`Texto: “${f.texto.trim()}”`);
-  if (f.pasta) partes.push(`Gabinete: ${nomeAcervo(f.pasta)}`);
+  if (f.pasta) partes.push(`Gabinete: ${nomeGabinete(f.pasta)}`);
   if (f.situacao) partes.push(`Situação: ${SITUACOES[f.situacao]?.nome ?? f.situacao}`);
   if (f.formato) partes.push(`Formato: ${f.formato.toUpperCase()}`);
   if (f.leitura) partes.push(`Conteúdo: ${LEITURAS_CURTAS[f.leitura] ?? f.leitura}`);
-  for (const [faceta, valores] of Object.entries(f.facetas)) {
-    partes.push(`${rotuloFaceta(faceta)}: ${valores.join(" ou ")}`);
+  for (const [detalhe, valores] of Object.entries(f.detalhes)) {
+    partes.push(`${rotuloDetalhe(detalhe)}: ${valores.join(" ou ")}`);
   }
   return partes;
 }

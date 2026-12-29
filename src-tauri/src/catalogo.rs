@@ -103,14 +103,68 @@ const MIGRACOES: &[&str] = &[
         alterada_em TEXT NOT NULL
     );
     "#,
+    // 7 — nomes novos (0.18.0): faceta → detalhe, dossie → gaveta, tipo_documento →
+    //     tipo_arquivo. Os códigos que já usavam esses nomes em Clientes PJ também mudam:
+    //     tipo_arquivo → documento, detalhe → anotacoes. A ficha é copiada para uma tabela
+    //     nova para que as trocas sejam simultâneas (tipo_arquivo é nome antigo e nome novo).
+    r#"
+    CREATE TABLE ficha_nova (
+        documento_id INTEGER NOT NULL REFERENCES documento(id) ON DELETE CASCADE,
+        detalhe      TEXT    NOT NULL,
+        valor        TEXT    NOT NULL,
+        origem       TEXT    NOT NULL,  -- automatica (do caminho e do nome) | manual
+        PRIMARY KEY (documento_id, detalhe, valor)
+    );
+    INSERT OR IGNORE INTO ficha_nova (documento_id, detalhe, valor, origem)
+    SELECT documento_id,
+           CASE faceta WHEN 'dossie' THEN 'gaveta' WHEN 'tipo_documento' THEN 'tipo_arquivo'
+                       WHEN 'tipo_arquivo' THEN 'documento' WHEN 'detalhe' THEN 'anotacoes'
+                       ELSE faceta END,
+           valor, origem
+      FROM ficha ORDER BY origem = 'manual' DESC, rowid;
+    DROP TABLE ficha;
+    ALTER TABLE ficha_nova RENAME TO ficha;
+    CREATE INDEX ficha_detalhe_valor ON ficha(detalhe, valor);
+
+    UPDATE visao SET filtros = json_remove(json_set(filtros, '$.detalhes', json((
+               SELECT json_group_object(
+                          CASE j.key WHEN 'dossie' THEN 'gaveta' WHEN 'tipo_documento' THEN 'tipo_arquivo'
+                                     WHEN 'tipo_arquivo' THEN 'documento' WHEN 'detalhe' THEN 'anotacoes'
+                                     ELSE j.key END,
+                          json(j.value))
+                 FROM json_each(visao.filtros, '$.facetas') j))), '$.facetas')
+     WHERE json_valid(filtros) AND json_type(filtros, '$.facetas') = 'object';
+    "#,
 ];
 
 /// Abre (ou cria) o catálogo no arquivo indicado e aplica as migrações pendentes.
 pub fn abrir(arquivo: &Path) -> rusqlite::Result<Connection> {
     let conn = Connection::open(arquivo)?;
+    guardar_copia(&conn, arquivo)?;
     // WAL: modo de gravação mais seguro contra queda de energia e mais rápido.
     conn.pragma_update(None, "journal_mode", "WAL")?;
     preparar(conn)
+}
+
+/// Antes de mudar a estrutura de um catálogo existente, guarda uma cópia ao lado dele
+/// (ex.: catalogo.antes-da-migracao-7.db): as fichas manuais e as visões só existem ali.
+fn guardar_copia(conn: &Connection, arquivo: &Path) -> rusqlite::Result<()> {
+    let versao: i64 = conn.pragma_query_value(None, "user_version", |l| l.get(0))?;
+    if versao == 0 || versao as usize >= MIGRACOES.len() {
+        return Ok(());
+    }
+    let copia = arquivo.with_extension(format!("antes-da-migracao-{}.db", MIGRACOES.len()));
+    if copia.exists() {
+        return Ok(());
+    }
+    // Grava com outro nome e só depois renomeia: uma cópia interrompida não passa por completa.
+    let parcial = copia.with_extension("parcial");
+    let erro = |e: std::io::Error| rusqlite::Error::ToSqlConversionFailure(Box::new(e));
+    if parcial.exists() {
+        std::fs::remove_file(&parcial).map_err(erro)?;
+    }
+    conn.execute("VACUUM INTO ?1", [parcial.to_string_lossy()])?;
+    std::fs::rename(&parcial, &copia).map_err(erro)
 }
 
 /// Catálogo temporário, só na memória (usado nos testes).
@@ -142,7 +196,7 @@ pub fn total_documentos(conn: &Connection) -> rusqlite::Result<i64> {
 
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct ValorFicha {
-    pub faceta: String,
+    pub detalhe: String,
     pub valor: String,
     pub origem: String,
 }
@@ -199,11 +253,11 @@ pub fn listar_documentos(
 
 fn carregar_fichas(conn: &Connection, documentos: &mut [DocumentoListado]) -> rusqlite::Result<()> {
     let mut st = conn.prepare_cached(
-        "SELECT faceta, valor, origem FROM ficha WHERE documento_id = ?1 ORDER BY rowid",
+        "SELECT detalhe, valor, origem FROM ficha WHERE documento_id = ?1 ORDER BY rowid",
     )?;
     for d in documentos.iter_mut() {
         let valores = st.query_map([d.id], |l| {
-            Ok(ValorFicha { faceta: l.get(0)?, valor: l.get(1)?, origem: l.get(2)? })
+            Ok(ValorFicha { detalhe: l.get(0)?, valor: l.get(1)?, origem: l.get(2)? })
         })?;
         d.ficha = valores.collect::<rusqlite::Result<_>>()?;
     }
@@ -253,16 +307,16 @@ pub fn contagem_situacoes(
     linhas.collect()
 }
 
-/// Documentos presentes por faceta e valor da ficha (faceta → valor → quantidade).
+/// Documentos presentes por detalhe e valor da ficha (detalhe → valor → quantidade).
 pub fn contagem_valores(
     conn: &Connection,
     prefixo: &str,
 ) -> rusqlite::Result<std::collections::BTreeMap<String, std::collections::BTreeMap<String, i64>>> {
     let mut st = conn.prepare(
-        "SELECT f.faceta, f.valor, count(DISTINCT f.documento_id)
+        "SELECT f.detalhe, f.valor, count(DISTINCT f.documento_id)
            FROM ficha f JOIN documento d ON d.id = f.documento_id
           WHERE d.ausente_desde IS NULL AND substr(d.caminho, 1, ?1) = ?2
-          GROUP BY f.faceta, f.valor",
+          GROUP BY f.detalhe, f.valor",
     )?;
     let linhas = st.query_map(
         rusqlite::params![prefixo.chars().count() as i64, prefixo],
@@ -271,8 +325,8 @@ pub fn contagem_valores(
     let mut mapa: std::collections::BTreeMap<String, std::collections::BTreeMap<String, i64>> =
         Default::default();
     for linha in linhas {
-        let (faceta, valor, n) = linha?;
-        mapa.entry(faceta).or_default().insert(valor, n);
+        let (detalhe, valor, n) = linha?;
+        mapa.entry(detalhe).or_default().insert(valor, n);
     }
     Ok(mapa)
 }
@@ -319,6 +373,57 @@ mod testes {
         // Reabrir não deve reaplicar nada nem dar erro.
         let conn = abrir(&arq).unwrap();
         assert_eq!(total_documentos(&conn).unwrap(), 0);
+    }
+
+    #[test]
+    fn migracao_7_troca_os_nomes_sem_perder_valores() {
+        let dir = tempfile::tempdir().unwrap();
+        let arq = dir.path().join("catalogo.db");
+        {
+            let c = Connection::open(&arq).unwrap();
+            for sql in &MIGRACOES[..6] {
+                c.execute_batch(sql).unwrap();
+            }
+            c.pragma_update(None, "user_version", 6).unwrap();
+            // "GUIA" repetido de propósito: os nomes antigos e novos se cruzam.
+            c.execute_batch(
+                r#"INSERT INTO documento (id, caminho, hash, tamanho, modificado_em) VALUES (1, 'C:\a.pdf', 'h', 1, 1);
+                   INSERT INTO ficha VALUES (1, 'dossie', '0123 - X', 'automatica'),
+                     (1, 'tipo_documento', 'GUIA', 'manual'), (1, 'tipo_arquivo', 'GUIA', 'automatica'),
+                     (1, 'detalhe', 'ITAU', 'manual'), (1, 'natureza', 'Periódico', 'automatica');
+                   INSERT INTO visao (nome, filtros, criada_em, alterada_em) VALUES
+                     ('A', '{"texto":"das","pasta":null,"facetas":{"tipo_documento":["DAS","ISS"],"tipo_arquivo":["GUIA"]}}', '1', '1'),
+                     ('B', '{"texto":"x","facetas":{}}', '1', '1');"#,
+            )
+            .unwrap();
+        }
+        let conn = abrir(&arq).unwrap();
+        let d = &documentos_por_id(&conn, &[1]).unwrap()[0];
+        let mut ficha: Vec<(&str, &str, &str)> =
+            d.ficha.iter().map(|v| (v.detalhe.as_str(), v.valor.as_str(), v.origem.as_str())).collect();
+        ficha.sort();
+        assert_eq!(
+            ficha,
+            [
+                ("anotacoes", "ITAU", "manual"),
+                ("documento", "GUIA", "automatica"),
+                ("gaveta", "0123 - X", "automatica"),
+                ("natureza", "Periódico", "automatica"),
+                ("tipo_arquivo", "GUIA", "manual"),
+            ]
+        );
+        let visoes = crate::visao::listar(&conn).unwrap();
+        assert_eq!(visoes[0].filtros.texto, "das");
+        assert_eq!(visoes[0].filtros.detalhes["tipo_arquivo"], ["DAS", "ISS"]);
+        assert_eq!(visoes[0].filtros.detalhes["documento"], ["GUIA"]);
+        assert!(visoes[1].filtros.detalhes.is_empty() && visoes[1].filtros.texto == "x");
+        // Apagar o documento continua apagando a ficha.
+        conn.execute("DELETE FROM documento", []).unwrap();
+        assert_eq!(conn.query_row("SELECT count(*) FROM ficha", [], |l| l.get::<_, i64>(0)).unwrap(), 0);
+        // A cópia de segurança tem o catálogo como estava.
+        let copia = Connection::open(dir.path().join("catalogo.antes-da-migracao-7.db")).unwrap();
+        let n: i64 = copia.query_row("SELECT count(*) FROM ficha WHERE faceta = 'detalhe'", [], |l| l.get(0)).unwrap();
+        assert_eq!(n, 1);
     }
 
     #[test]

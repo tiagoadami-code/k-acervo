@@ -1,8 +1,8 @@
-//! Busca por nome e ficha, com filtros por faceta e contagem de cada valor.
+//! Busca por nome e ficha, com filtros por detalhe e contagem de cada valor.
 //!
 //! O índice (tabela `busca`, FTS5) tem uma linha por documento: o nome do arquivo, as pastas
 //! a partir da pasta vigiada e os valores da ficha. Ele é refeito junto com a ficha
-//! (`acervo::atualizar_fichas`), então acompanha o vigia de pastas e as edições manuais.
+//! (`gabinete::atualizar_fichas`), então acompanha o vigia de pastas e as edições manuais.
 //!
 //! Tolerância: acentos e maiúsculas são ignorados, e cada palavra digitada vale como começo
 //! de palavra ("insc" acha "inscrição"). Todas as palavras precisam aparecer.
@@ -47,7 +47,7 @@ const MAXIMO_PAGINAS_ACHADAS: usize = 20_000;
 pub struct Filtros {
     #[serde(default)]
     pub texto: String,
-    /// Pasta vigiada (acervo). `None` = todas.
+    /// Pasta vigiada (gabinete). `None` = todas.
     #[serde(default)]
     pub pasta: Option<String>,
     #[serde(default)]
@@ -58,9 +58,9 @@ pub struct Filtros {
     /// Situação da leitura do conteúdo (ver `conteudo::expressao_leitura`).
     #[serde(default)]
     pub leitura: Option<String>,
-    /// Faceta → valores aceitos (qualquer um deles). Facetas diferentes: todas valem.
+    /// Detalhe → valores aceitos (qualquer um deles). Detalhes diferentes: todos valem.
     #[serde(default)]
-    pub facetas: BTreeMap<String, Vec<String>>,
+    pub detalhes: BTreeMap<String, Vec<String>>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -87,8 +87,8 @@ pub struct Contagem {
 pub struct Resultado {
     pub total: i64,
     pub documentos: Vec<DocumentoEncontrado>,
-    /// Faceta → valores com a quantidade de documentos encontrados (dos mais comuns aos menos).
-    pub facetas: BTreeMap<String, Vec<Contagem>>,
+    /// Detalhe → valores com a quantidade de documentos encontrados (dos mais comuns aos menos).
+    pub detalhes: BTreeMap<String, Vec<Contagem>>,
     pub situacoes: Vec<Contagem>,
     pub pastas: Vec<Contagem>,
     pub formatos: Vec<Contagem>,
@@ -131,7 +131,7 @@ pub fn buscar_com(
         return Ok(Resultado {
             total: 0,
             documentos: Vec::new(),
-            facetas: BTreeMap::new(),
+            detalhes: BTreeMap::new(),
             situacoes: Vec::new(),
             pastas: Vec::new(),
             formatos: Vec::new(),
@@ -173,15 +173,15 @@ pub fn buscar_com(
         cond.push_str(&format!(" AND ({}) = ?", conteudo::expressao_leitura()));
         cond_args.push(Value::Text(l.clone()));
     }
-    for (faceta, valores) in &filtros.facetas {
+    for (detalhe, valores) in &filtros.detalhes {
         if valores.is_empty() {
             continue;
         }
         let marcas = vec!["?"; valores.len()].join(", ");
         cond.push_str(&format!(
-            " AND d.id IN (SELECT documento_id FROM ficha WHERE faceta = ? AND valor IN ({marcas}))"
+            " AND d.id IN (SELECT documento_id FROM ficha WHERE detalhe = ? AND valor IN ({marcas}))"
         ));
-        cond_args.push(Value::Text(faceta.clone()));
+        cond_args.push(Value::Text(detalhe.clone()));
         cond_args.extend(valores.iter().map(|v| Value::Text(v.clone())));
     }
 
@@ -265,14 +265,14 @@ pub fn buscar_com(
         let linhas = st.query_map([], |l| Ok((l.get(0)?, l.get(1)?, l.get(2)?)))?;
         linhas.collect()
     };
-    let mut facetas: BTreeMap<String, Vec<Contagem>> = BTreeMap::new();
-    for (faceta, valor, quantidade) in contar(
-        "SELECT f.faceta, f.valor, count(DISTINCT f.documento_id)
+    let mut detalhes: BTreeMap<String, Vec<Contagem>> = BTreeMap::new();
+    for (detalhe, valor, quantidade) in contar(
+        "SELECT f.detalhe, f.valor, count(DISTINCT f.documento_id)
            FROM ficha f JOIN resultado_busca r ON r.id = f.documento_id
-          GROUP BY f.faceta, f.valor
+          GROUP BY f.detalhe, f.valor
           ORDER BY 3 DESC, 2",
     )? {
-        facetas.entry(faceta).or_default().push(Contagem { valor, quantidade });
+        detalhes.entry(detalhe).or_default().push(Contagem { valor, quantidade });
     }
     let situacoes = contar(
         "SELECT '', coalesce(d.situacao, 'sem_esquema'), count(*)
@@ -330,7 +330,7 @@ pub fn buscar_com(
     Ok(Resultado {
         total: encontrados.len() as i64,
         documentos,
-        facetas,
+        detalhes,
         situacoes,
         pastas: por_pasta
             .into_iter()
@@ -347,7 +347,7 @@ pub fn buscar_com(
 #[cfg(test)]
 mod testes {
     use super::*;
-    use crate::acervo::{self, Esquemas, criar_esquema};
+    use crate::gabinete::{self, Esquemas, criar_esquema};
     use crate::{esquema::MODELOS, ficha, varredura};
     use std::fs;
 
@@ -389,7 +389,7 @@ mod testes {
         let mut conn = catalogo::abrir_em_memoria().unwrap();
         varredura::varrer(&mut conn, &raiz, |_| {}).unwrap();
         let estado = Esquemas::default().recarregar(&raiz);
-        acervo::atualizar_fichas(&mut conn, &raiz, &estado, None).unwrap();
+        gabinete::atualizar_fichas(&mut conn, &raiz, &estado, None).unwrap();
         let pastas = vec![raiz.to_string_lossy().into_owned()];
         Cenario { _dir: dir, raiz, conn, pastas }
     }
@@ -446,7 +446,7 @@ mod testes {
         assert_eq!(r.total, 1);
         assert!(r.documentos[0].documento.caminho.ends_with("DAS_GUIA.pdf"));
         assert_eq!(r.documentos[0].pasta, c.pastas[0]);
-        // Pelo nome do cliente (pasta do dossiê).
+        // Pelo nome do cliente (pasta da gaveta).
         assert_eq!(achar(&c, texto("empresa exemplo")).total, 3);
     }
 
@@ -454,15 +454,15 @@ mod testes {
     fn filtros_e_contagens() {
         let c = cenario();
         let r = achar(&c, texto(""));
-        let tipos = &r.facetas["tipo_documento"];
+        let tipos = &r.detalhes["tipo_arquivo"];
         assert!(tipos.iter().any(|x| x.valor == "DAS" && x.quantidade == 1));
         assert!(r.situacoes.iter().any(|x| x.valor == "no_padrao" && x.quantidade == 2));
 
         let mut f = texto("");
-        f.facetas.insert("tipo_arquivo".into(), vec!["GUIA".into(), "RECIBO".into()]);
-        assert_eq!(achar(&c, f.clone()).total, 2, "valores da mesma faceta: qualquer um");
-        f.facetas.insert("tipo_documento".into(), vec!["DAS".into()]);
-        assert_eq!(achar(&c, f).total, 1, "facetas diferentes: todas");
+        f.detalhes.insert("documento".into(), vec!["GUIA".into(), "RECIBO".into()]);
+        assert_eq!(achar(&c, f.clone()).total, 2, "valores do mesmo detalhe: qualquer um");
+        f.detalhes.insert("tipo_arquivo".into(), vec!["DAS".into()]);
+        assert_eq!(achar(&c, f).total, 1, "detalhes diferentes: todos");
 
         let f = Filtros { situacao: Some("fora_do_padrao".into()), ..Default::default() };
         assert_eq!(achar(&c, f).total, 1);
@@ -483,7 +483,7 @@ mod testes {
             id,
             &c.raiz,
             &estado,
-            &[ficha::Alteracao { faceta: "orgao".into(), valores: Some(vec!["SEFAZ-SP".into()]) }],
+            &[ficha::Alteracao { detalhe: "orgao".into(), valores: Some(vec!["SEFAZ-SP".into()]) }],
         )
         .unwrap();
         assert_eq!(achar(&c, texto("sefaz")).total, 1);

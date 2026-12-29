@@ -1,13 +1,13 @@
 //! Ficha do documento: leitura para a tela e edição manual.
 //!
 //! Regras:
-//! - um valor manual de uma faceta toma o lugar dos valores automáticos dessa faceta;
+//! - um valor manual de um detalhe toma o lugar dos valores automáticos desse detalhe;
 //! - valores manuais nunca são sobrescritos pela classificação automática;
-//! - "voltar ao automático" apaga os valores manuais da faceta e refaz a parte automática;
+//! - "voltar ao automático" apaga os valores manuais do detalhe e refaz a parte automática;
 //! - a edição fica só no catálogo: nenhum arquivo é alterado.
 
-use crate::acervo::{self, EstadoEsquema};
-use crate::esquema::{EsquemaCompilado, FACETA_DOSSIE, FACETA_TIPO, TipoFaceta, normalizar, ordenar_para_lista};
+use crate::gabinete::{self, EstadoEsquema};
+use crate::esquema::{EsquemaCompilado, DETALHE_GAVETA, DETALHE_TIPO, TipoDetalhe, normalizar, ordenar_para_lista};
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -15,23 +15,23 @@ use std::path::Path;
 #[derive(Debug, Clone, Serialize)]
 pub struct Opcao {
     pub valor: String,
-    /// Texto para mostrar (ex.: nome do tipo de documento). Vazio = o próprio valor.
+    /// Texto para mostrar (ex.: nome do tipo de arquivo). Vazio = o próprio valor.
     pub rotulo: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
-pub struct FacetaFicha {
+pub struct DetalheFicha {
     pub codigo: String,
     pub nome: String,
     /// "lista", "hierarquica", "cadastro", "data", "periodo", "texto", "numero",
-    /// ou "tipo_documento" / "dossie" para as facetas do motor.
+    /// ou "tipo_arquivo" / "gaveta" para os detalhes do motor.
     pub tipo: String,
     pub multipla: bool,
     pub aceita_novos: bool,
     pub opcoes: Vec<Opcao>,
     pub automaticos: Vec<String>,
     pub manuais: Vec<String>,
-    /// O dossiê vem da pasta e não se edita na ficha.
+    /// A gaveta vem da pasta e não se edita na ficha.
     pub editavel: bool,
 }
 
@@ -39,14 +39,14 @@ pub struct FacetaFicha {
 pub struct Ficha {
     pub documento_id: i64,
     pub caminho: String,
-    pub acervo: String,
-    pub facetas: Vec<FacetaFicha>,
+    pub gabinete: String,
+    pub detalhes: Vec<DetalheFicha>,
 }
 
 /// Uma alteração enviada pela tela. `valores = None`: voltar ao automático.
 #[derive(Debug, Clone, Deserialize)]
 pub struct Alteracao {
-    pub faceta: String,
+    pub detalhe: String,
     pub valores: Option<Vec<String>>,
 }
 
@@ -59,7 +59,7 @@ fn valores_do_documento(
     id: i64,
 ) -> Result<Vec<(String, String, String)>, String> {
     let mut st = conn
-        .prepare("SELECT faceta, valor, origem FROM ficha WHERE documento_id = ?1 ORDER BY rowid")
+        .prepare("SELECT detalhe, valor, origem FROM ficha WHERE documento_id = ?1 ORDER BY rowid")
         .map_err(erro_bd)?;
     let linhas = st
         .query_map([id], |l| Ok((l.get(0)?, l.get(1)?, l.get(2)?)))
@@ -67,38 +67,38 @@ fn valores_do_documento(
     linhas.collect::<rusqlite::Result<_>>().map_err(erro_bd)
 }
 
-/// Monta a ficha do documento com todas as facetas do esquema (preenchidas ou não).
+/// Monta a ficha do documento com todos os detalhes do esquema (preenchidos ou não).
 pub fn montar(conn: &Connection, id: i64, esquema: &EsquemaCompilado) -> Result<Ficha, String> {
     let caminho: String = conn
         .query_row("SELECT caminho FROM documento WHERE id = ?1", [id], |l| l.get(0))
         .map_err(|_| "Documento não encontrado no catálogo.".to_string())?;
     let valores = valores_do_documento(conn, id)?;
-    let de = |faceta: &str, origem: &str| -> Vec<String> {
+    let de = |detalhe: &str, origem: &str| -> Vec<String> {
         valores
             .iter()
-            .filter(|(f, _, o)| f == faceta && o == origem)
+            .filter(|(f, _, o)| f == detalhe && o == origem)
             .map(|(_, v, _)| v.clone())
             .collect()
     };
     let e = &esquema.esquema;
-    let mut facetas = Vec::new();
-    if let Some(d) = &e.dossie {
-        facetas.push(FacetaFicha {
-            codigo: FACETA_DOSSIE.into(),
+    let mut detalhes = Vec::new();
+    if let Some(d) = &e.gaveta {
+        detalhes.push(DetalheFicha {
+            codigo: DETALHE_GAVETA.into(),
             nome: d.nome.clone(),
-            tipo: FACETA_DOSSIE.into(),
+            tipo: DETALHE_GAVETA.into(),
             multipla: false,
             aceita_novos: false,
             opcoes: Vec::new(),
-            automaticos: de(FACETA_DOSSIE, "automatica"),
-            manuais: de(FACETA_DOSSIE, "manual"),
+            automaticos: de(DETALHE_GAVETA, "automatica"),
+            manuais: de(DETALHE_GAVETA, "manual"),
             editavel: false,
         });
     }
-    facetas.push(FacetaFicha {
-        codigo: FACETA_TIPO.into(),
+    detalhes.push(DetalheFicha {
+        codigo: DETALHE_TIPO.into(),
         nome: "Tipo de arquivo".into(),
-        tipo: FACETA_TIPO.into(),
+        tipo: DETALHE_TIPO.into(),
         multipla: false,
         aceita_novos: false,
         opcoes: {
@@ -110,12 +110,12 @@ pub fn montar(conn: &Connection, id: i64, esquema: &EsquemaCompilado) -> Result<
             ordenar_para_lista(&mut o, |x| &x.valor);
             o
         },
-        automaticos: de(FACETA_TIPO, "automatica"),
-        manuais: de(FACETA_TIPO, "manual"),
+        automaticos: de(DETALHE_TIPO, "automatica"),
+        manuais: de(DETALHE_TIPO, "manual"),
         editavel: true,
     });
-    for f in &e.facetas {
-        facetas.push(FacetaFicha {
+    for f in &e.detalhes {
+        detalhes.push(DetalheFicha {
             codigo: f.codigo.clone(),
             nome: f.nome.clone(),
             tipo: nome_tipo(f.tipo).into(),
@@ -137,18 +137,18 @@ pub fn montar(conn: &Connection, id: i64, esquema: &EsquemaCompilado) -> Result<
             editavel: true,
         });
     }
-    Ok(Ficha { documento_id: id, caminho, acervo: e.acervo.nome.clone(), facetas })
+    Ok(Ficha { documento_id: id, caminho, gabinete: e.gabinete.nome.clone(), detalhes })
 }
 
-fn nome_tipo(t: TipoFaceta) -> &'static str {
+fn nome_tipo(t: TipoDetalhe) -> &'static str {
     match t {
-        TipoFaceta::Lista => "lista",
-        TipoFaceta::Hierarquica => "hierarquica",
-        TipoFaceta::Data => "data",
-        TipoFaceta::Periodo => "periodo",
-        TipoFaceta::Texto => "texto",
-        TipoFaceta::Numero => "numero",
-        TipoFaceta::Cadastro => "cadastro",
+        TipoDetalhe::Lista => "lista",
+        TipoDetalhe::Hierarquica => "hierarquica",
+        TipoDetalhe::Data => "data",
+        TipoDetalhe::Periodo => "periodo",
+        TipoDetalhe::Texto => "texto",
+        TipoDetalhe::Numero => "numero",
+        TipoDetalhe::Cadastro => "cadastro",
     }
 }
 
@@ -178,8 +178,8 @@ fn periodo_valido(s: &str) -> bool {
     }
 }
 
-/// Confere os valores de uma faceta e devolve-os na forma do esquema (maiúsculas e acentos).
-pub fn validar(esquema: &EsquemaCompilado, faceta: &str, valores: &[String]) -> Result<Vec<String>, String> {
+/// Confere os valores de um detalhe e devolve-os na forma do esquema (maiúsculas e acentos).
+pub fn validar(esquema: &EsquemaCompilado, detalhe: &str, valores: &[String]) -> Result<Vec<String>, String> {
     let e = &esquema.esquema;
     let valores: Vec<String> =
         valores.iter().map(|v| v.trim().to_string()).filter(|v| !v.is_empty()).collect();
@@ -192,10 +192,10 @@ pub fn validar(esquema: &EsquemaCompilado, faceta: &str, valores: &[String]) -> 
             saida.push(v);
         }
     };
-    if faceta == FACETA_DOSSIE {
+    if detalhe == DETALHE_GAVETA {
         return Err("A gaveta vem da pasta do documento e não se edita na ficha.".into());
     }
-    if faceta == FACETA_TIPO {
+    if detalhe == DETALHE_TIPO {
         if valores.len() > 1 {
             return Err("O documento tem um só tipo de arquivo.".into());
         }
@@ -207,27 +207,27 @@ pub fn validar(esquema: &EsquemaCompilado, faceta: &str, valores: &[String]) -> 
         return Ok(vec![t.codigo.clone()]);
     }
     let f = e
-        .facetas
+        .detalhes
         .iter()
-        .find(|f| f.codigo == faceta)
-        .ok_or_else(|| format!("Detalhe desconhecido: {faceta}"))?;
+        .find(|f| f.codigo == detalhe)
+        .ok_or_else(|| format!("Detalhe desconhecido: {detalhe}"))?;
     if valores.len() > 1 && !f.multipla {
         return Err(format!("O detalhe {} aceita um só valor.", f.nome));
     }
     for v in valores {
         match f.tipo {
-            TipoFaceta::Data if !data_valida(&v) => {
+            TipoDetalhe::Data if !data_valida(&v) => {
                 return Err(format!("{}: \"{v}\" não é uma data válida (AAAA-MM-DD).", f.nome));
             }
-            TipoFaceta::Periodo if !periodo_valido(&v) => {
+            TipoDetalhe::Periodo if !periodo_valido(&v) => {
                 return Err(format!("{}: \"{v}\" não é um período válido (AAAA-MM ou AAAA).", f.nome));
             }
-            TipoFaceta::Numero
+            TipoDetalhe::Numero
                 if !v.split('.').all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit())) =>
             {
                 return Err(format!("{}: \"{v}\" não é um número.", f.nome));
             }
-            TipoFaceta::Lista | TipoFaceta::Hierarquica | TipoFaceta::Cadastro => {
+            TipoDetalhe::Lista | TipoDetalhe::Hierarquica | TipoDetalhe::Cadastro => {
                 match f.valores.iter().find(|x| normalizar(x) == normalizar(&v)) {
                     Some(c) => acrescentar(c.clone()),
                     None if f.novos_valores || f.valores.is_empty() => acrescentar(v),
@@ -261,31 +261,31 @@ pub fn salvar(
     for a in alteracoes {
         let v = match &a.valores {
             None => None,
-            Some(v) => Some(validar(esquema, &a.faceta, v)?),
+            Some(v) => Some(validar(esquema, &a.detalhe, v)?),
         };
-        validas.push((&a.faceta, v));
+        validas.push((&a.detalhe, v));
     }
     let tx = conn.transaction().map_err(erro_bd)?;
-    for (faceta, valores) in &validas {
+    for (detalhe, valores) in &validas {
         match valores {
             None => {
                 tx.execute(
-                    "DELETE FROM ficha WHERE documento_id = ?1 AND faceta = ?2 AND origem = 'manual'",
-                    params![id, faceta],
+                    "DELETE FROM ficha WHERE documento_id = ?1 AND detalhe = ?2 AND origem = 'manual'",
+                    params![id, detalhe],
                 )
                 .map_err(erro_bd)?;
             }
             Some(valores) => {
                 tx.execute(
-                    "DELETE FROM ficha WHERE documento_id = ?1 AND faceta = ?2",
-                    params![id, faceta],
+                    "DELETE FROM ficha WHERE documento_id = ?1 AND detalhe = ?2",
+                    params![id, detalhe],
                 )
                 .map_err(erro_bd)?;
                 for v in valores {
                     tx.execute(
-                        "INSERT INTO ficha (documento_id, faceta, valor, origem)
+                        "INSERT INTO ficha (documento_id, detalhe, valor, origem)
                          VALUES (?1, ?2, ?3, 'manual')",
-                        params![id, faceta, v],
+                        params![id, detalhe, v],
                     )
                     .map_err(erro_bd)?;
                 }
@@ -293,20 +293,20 @@ pub fn salvar(
         }
     }
     tx.commit().map_err(erro_bd)?;
-    acervo::atualizar_fichas(conn, raiz, estado, Some(&[id]))?;
+    gabinete::atualizar_fichas(conn, raiz, estado, Some(&[id]))?;
     Ok(())
 }
 
 #[cfg(test)]
 mod testes {
     use super::*;
-    use crate::acervo::{Esquemas, criar_esquema};
+    use crate::gabinete::{Esquemas, criar_esquema};
     use crate::{catalogo, esquema::MODELOS, varredura};
     use std::fs;
 
-    fn alt(faceta: &str, valores: Option<&[&str]>) -> Alteracao {
+    fn alt(detalhe: &str, valores: Option<&[&str]>) -> Alteracao {
         Alteracao {
-            faceta: faceta.into(),
+            detalhe: detalhe.into(),
             valores: valores.map(|v| v.iter().map(|s| s.to_string()).collect()),
         }
     }
@@ -323,12 +323,12 @@ mod testes {
         let mut conn = catalogo::abrir_em_memoria().unwrap();
         varredura::varrer(&mut conn, &raiz, |_| {}).unwrap();
         let estado = Esquemas::default().recarregar(&raiz);
-        acervo::atualizar_fichas(&mut conn, &raiz, &estado, None).unwrap();
+        gabinete::atualizar_fichas(&mut conn, &raiz, &estado, None).unwrap();
         let EstadoEsquema::Carregado(esquema) = &estado else { panic!() };
         let id: i64 = conn.query_row("SELECT id FROM documento", [], |l| l.get(0)).unwrap();
 
         let ficha = montar(&conn, id, esquema).unwrap();
-        let comp = ficha.facetas.iter().find(|f| f.codigo == "competencia").unwrap();
+        let comp = ficha.detalhes.iter().find(|f| f.codigo == "competencia").unwrap();
         assert_eq!(comp.automaticos, vec!["2026-11"]);
 
         // Corrige a competência, inclui espécie (aceita novos) e grava "guia" → "GUIA".
@@ -340,24 +340,24 @@ mod testes {
             &[
                 alt("competencia", Some(&["2026-10"])),
                 alt("especie", Some(&["Federal"])),
-                alt("tipo_arquivo", Some(&["guia"])),
+                alt("documento", Some(&["guia"])),
             ],
         )
         .unwrap();
         // Reclassificar tudo não mexe nos valores manuais.
-        acervo::atualizar_fichas(&mut conn, &raiz, &estado, None).unwrap();
+        gabinete::atualizar_fichas(&mut conn, &raiz, &estado, None).unwrap();
         let ficha = montar(&conn, id, esquema).unwrap();
-        let f = |c: &str| ficha.facetas.iter().find(|f| f.codigo == c).unwrap().clone();
+        let f = |c: &str| ficha.detalhes.iter().find(|f| f.codigo == c).unwrap().clone();
         assert_eq!(f("competencia").manuais, vec!["2026-10"]);
         assert!(f("competencia").automaticos.is_empty(), "o manual toma o lugar do automático");
         assert_eq!(f("especie").manuais, vec!["Federal"]);
-        assert_eq!(f("tipo_arquivo").manuais, vec!["GUIA"]);
-        assert_eq!(f("tipo_documento").automaticos, vec!["DAS"], "o resto continua automático");
+        assert_eq!(f("documento").manuais, vec!["GUIA"]);
+        assert_eq!(f("tipo_arquivo").automaticos, vec!["DAS"], "o resto continua automático");
 
         // Voltar ao automático.
         salvar(&mut conn, id, &raiz, &estado, &[alt("competencia", None)]).unwrap();
         let ficha = montar(&conn, id, esquema).unwrap();
-        let comp = ficha.facetas.iter().find(|f| f.codigo == "competencia").unwrap();
+        let comp = ficha.detalhes.iter().find(|f| f.codigo == "competencia").unwrap();
         assert!(comp.manuais.is_empty());
         assert_eq!(comp.automaticos, vec!["2026-11"]);
 
@@ -375,12 +375,12 @@ mod testes {
         assert!(validar(&esquema, "data", &s(&["2026-02-30"])).is_err());
         assert!(validar(&esquema, "data", &s(&["2024-02-29"])).is_ok());
         assert!(validar(&esquema, "versao", &s(&["2a"])).is_err());
-        assert!(validar(&esquema, "tipo_arquivo", &s(&["BOLETO"])).unwrap_err().contains("cadastro"));
+        assert!(validar(&esquema, "documento", &s(&["BOLETO"])).unwrap_err().contains("cadastro"));
         assert_eq!(validar(&esquema, "natureza", &s(&["periodico"])).unwrap(), vec!["Periódico"]);
         assert!(validar(&esquema, "natureza", &s(&["Permanente", "Periódico"])).is_err());
-        assert_eq!(validar(&esquema, "tipo_documento", &s(&["das"])).unwrap(), vec!["DAS"]);
-        assert!(validar(&esquema, "dossie", &s(&["0999"])).is_err());
-        assert!(validar(&esquema, "detalhe", &s(&["  "])).is_err());
+        assert_eq!(validar(&esquema, "tipo_arquivo", &s(&["das"])).unwrap(), vec!["DAS"]);
+        assert!(validar(&esquema, "gaveta", &s(&["0999"])).is_err());
+        assert!(validar(&esquema, "anotacoes", &s(&["  "])).is_err());
 
         let biblioteca = EsquemaCompilado::de_texto(MODELOS[1].2).unwrap();
         let temas = validar(&biblioteca, "tema", &s(&["Tributário > Consumo", "Societário"])).unwrap();

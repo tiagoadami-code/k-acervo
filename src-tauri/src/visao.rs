@@ -87,7 +87,7 @@ mod testes {
     fn salva_altera_e_exclui() {
         let conn = catalogo::abrir_em_memoria().unwrap();
         let mut f = Filtros { texto: "das".into(), ..Default::default() };
-        f.facetas.insert("competencia".into(), vec!["2026-05".into()]);
+        f.detalhes.insert("competencia".into(), vec!["2026-05".into()]);
         let id = salvar(&conn, None, "  DAS   de maio – Ação ", &f).unwrap();
         let v = obter(&conn, id).unwrap().unwrap();
         assert_eq!(v.nome, "DAS de maio – Ação");

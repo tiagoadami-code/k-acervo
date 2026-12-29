@@ -741,14 +741,14 @@ code {
   border-radius: 3px;
 }
 
-.facetas-grade {
+.detalhes-grade {
   display: grid;
   grid-template-columns: 260px 1fr;
   gap: 1.25rem;
   align-items: start;
 }
 
-.facetas-lista ul {
+.detalhes-lista ul {
   list-style: none;
   margin: 0 0 0.75rem;
   padding: 0;
@@ -756,7 +756,7 @@ code {
   border-radius: var(--raio);
 }
 
-.facetas-lista li {
+.detalhes-lista li {
   padding: 0.45rem 0.7rem;
   border-bottom: 1px solid var(--borda-suave);
   cursor: pointer;
@@ -764,51 +764,51 @@ code {
   flex-direction: column;
 }
 
-.facetas-lista li:last-child {
+.detalhes-lista li:last-child {
   border-bottom: none;
 }
 
-.facetas-lista li small {
+.detalhes-lista li small {
   color: var(--texto-3);
 }
 
-.facetas-lista li.selecionada {
+.detalhes-lista li.selecionada {
   background: var(--destaque-suave);
 }
 
-.nova-faceta {
+.nova-detalhe {
   display: flex;
   flex-direction: column;
   gap: 0.4rem;
 }
 
-.faceta-detalhe {
+.detalhe-edicao {
   display: flex;
   flex-direction: column;
   gap: 0.5rem;
   max-width: 720px;
 }
 
-.faceta-detalhe label {
+.detalhe-edicao label {
   display: flex;
   flex-direction: column;
   gap: 0.2rem;
   font-weight: 600;
 }
 
-.faceta-detalhe label > input,
-.faceta-detalhe label > textarea {
+.detalhe-edicao label > input,
+.detalhe-edicao label > textarea {
   font-weight: 400;
 }
 
-.faceta-detalhe label.marcar {
+.detalhe-edicao label.marcar {
   flex-direction: row;
   align-items: center;
   font-weight: normal;
   gap: 0.4rem;
 }
 
-.faceta-detalhe h3 {
+.detalhe-edicao h3 {
   margin: 0.5rem 0 0;
 }
 
@@ -1579,7 +1579,7 @@ code {
 }
 
 /* ======================================================================
-   Navegar: quatro áreas (dossiês, pastas, arquivos, pré-visualização)
+   Navegar: quatro áreas (gavetas, pastas, arquivos, pré-visualização)
    ====================================================================== */
 .conteudo.navegar {
   padding: 8px;

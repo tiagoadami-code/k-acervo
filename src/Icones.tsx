@@ -14,7 +14,7 @@ const TRACOS = {
   alerta: "M8 2.5 14 13H2zM8 6.5v3M8 11.3v.01",
   relogio: "M8 2a6 6 0 1 0 0 12A6 6 0 0 0 8 2zM8 4.8V8l2.2 1.4",
   visao: "M2 3h12l-4.6 5.4V13l-2.8-1.4V8.4z",
-  acervo: "M8 2 14 5 8 8 2 5zM2 8l6 3 6-3M2 11l6 3 6-3",
+  gabinete: "M8 2 14 5 8 8 2 5zM2 8l6 3 6-3M2 11l6 3 6-3",
   setaDireita: "M6 3.5 10.5 8 6 12.5",
   setaBaixo: "M3.5 6 8 10.5 12.5 6",
   lupa: "M7 2.5a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9zM10.3 10.3 13.5 13.5",
@@ -47,7 +47,7 @@ const PREENCHIMENTOS: Partial<Record<NomeIcone, string>> = {
   imagem: "M2.5 3h11a.5.5 0 0 1 .5.5v9a.5.5 0 0 1-.5.5h-11a.5.5 0 0 1-.5-.5v-9a.5.5 0 0 1 .5-.5z",
   cadeado: "M4.5 7h7a.5.5 0 0 1 .5.5v5a.5.5 0 0 1-.5.5h-7a.5.5 0 0 1-.5-.5v-5a.5.5 0 0 1 .5-.5z",
   visao: TRACOS.visao,
-  acervo: "M8 2 14 5 8 8 2 5z",
+  gabinete: "M8 2 14 5 8 8 2 5z",
 };
 
 export function Icone({ nome, tamanho = 16, titulo, className, cheio }: Props & { nome: NomeIcone }) {

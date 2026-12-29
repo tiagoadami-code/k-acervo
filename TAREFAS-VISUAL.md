@@ -50,7 +50,7 @@ Legenda de tamanho: **P** = pequena (até 1 hora), **M** = média (meio dia), **
 
 | # | Tarefa | Como fica pronta | Tam. | Depende |
 | --- | --- | --- | --- | --- |
-| T19 | **Capturas de antes e depois** de cada etapa, com dados fictícios, e conferência no Windows com o instalador (fontes carregando sem internet) | Aprovação do dono | P | cada etapa |
+| T19 ✅ | **Capturas de antes e depois** de cada etapa, com dados fictícios, e conferência no Windows com o instalador (fontes carregando sem internet) | Aprovação do dono | P | cada etapa |
 
 ## 3. O que fica de fora (e por quê)
 
