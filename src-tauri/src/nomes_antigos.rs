@@ -130,7 +130,7 @@ mod testes {
                      pasta = \"##01_ENTRADA_GERAL\"\n\n";
         let pj = MODELOS[0].2.replace("\r\n", "\n");
         assert!(pj.contains(caixa));
-        for (antigo, atual) in [(PJ, pj.replace(caixa, "").as_str()), (BIBLIOTECA, MODELOS[1].2)] {
+        for (antigo, atual) in [(PJ, pj.replace(caixa, "").as_str()), (BIBLIOTECA, include_str!("../testes/biblioteca_v1.toml"))] {
             let novo = atualizar(antigo).unwrap();
             // Linha por linha, só os comentários com os nomes antigos podem ser diferentes.
             assert_eq!(sem_comentarios(&novo), sem_comentarios(atual));

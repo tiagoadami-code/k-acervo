@@ -2563,6 +2563,14 @@ code {
   flex: none;
 }
 
+.entrada-atualizar {
+  flex: none;
+}
+.entrada-atualizar ul {
+  max-height: 180px;
+  overflow: auto;
+  margin: 6px 0;
+}
 .entrada-definir > div {
   display: flex;
   gap: 8px;

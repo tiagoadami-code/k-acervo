@@ -450,6 +450,17 @@ fn definir_caixa_entrada(estado: State<'_, Estado>, raiz: String, pasta: String)
     reler_esquema(estado, raiz)
 }
 
+/// Atualiza o esquema pelo modelo que vem com o app. A tela mostra antes as `mudancas`.
+#[tauri::command(async)]
+fn atualizar_esquema(estado: State<'_, Estado>, raiz: String, mudancas: Vec<String>) -> Result<(), String> {
+    {
+        let conn = estado.conn.lock().map_err(|e| e.to_string())?;
+        conferir_pasta_vigiada(&conn, &raiz)?;
+    }
+    cadastro::atualizar_pelo_modelo(std::path::Path::new(&raiz), &pasta_copias(&estado), &mudancas)?;
+    reler_esquema(estado, raiz)
+}
+
 /// Copia para a caixa de entrada os arquivos escolhidos pela pessoa. Os originais ficam onde estão.
 #[tauri::command(async)]
 fn adicionar_entrada(
@@ -938,6 +949,7 @@ pub fn run() {
             listar_entradas,
             definir_caixa_entrada,
             adicionar_entrada,
+            atualizar_esquema,
             abrir_entrada,
             conferir_entrada,
             arquivar_entrada,

@@ -8,7 +8,7 @@
 //!   no meio, [`recuperar`] confere no disco o que aconteceu ao abrir de novo;
 //! - o conteúdo do arquivo não é lido nem alterado (um arquivo só na nuvem não é baixado).
 
-use crate::esquema::{EsquemaCompilado, PASTA_LIVRE, normalizar};
+use crate::esquema::{EsquemaCompilado, PASTA_LIVRE, normalizar, subpasta_serve};
 use crate::varredura::prefixo_da_pasta;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
@@ -35,8 +35,6 @@ pub struct PropostaArquivo {
     pub nome_depois: String,
     /// Mais de uma quando a pessoa precisa escolher a pasta (ex.: qual banco).
     pub opcoes: Vec<OpcaoDestino>,
-    /// A pessoa escolhe entre as pastas do gabinete (a do esquema é só uma sugestão).
-    pub escolher_pasta: bool,
     /// O documento já está com o nome e na pasta certos.
     pub sem_mudanca: bool,
 }
@@ -96,13 +94,12 @@ pub fn propor(
         return Err(format!("A pasta não existe: {}", base.display()));
     }
     let mut pastas = pastas_no_disco(base, &p.pastas);
-    if p.escolher_pasta {
-        // Todas as que existem e, no fim, a sugerida pelo esquema, se ainda não existir.
-        pastas.retain(|s| !s.is_dir());
-        let mut existentes = Vec::new();
-        todas_as_pastas(raiz, &mut Vec::new(), esquema, &mut existentes);
-        existentes.append(&mut pastas);
-        pastas = existentes;
+    if !p.subpasta.is_empty() {
+        for pasta in &mut pastas {
+            if let Some(s) = subpastas(pasta).into_iter().find(|n| subpasta_serve(n, &p.subpasta)) {
+                pasta.push(s);
+            }
+        }
     }
     if pastas.is_empty() {
         return Err(format!(
@@ -131,51 +128,27 @@ pub fn propor(
         sem_mudanca: opcoes.len() == 1 && opcoes[0].caminho == caminho_antes,
         caminho_antes,
         opcoes,
-        escolher_pasta: p.escolher_pasta,
     })
 }
 
-/// As pastas do gabinete, em ordem alfabética, cada uma seguida das subpastas. Ficam de fora a
-/// caixa de entrada, as ocultas (`.x`) e as de controle do GoodSync.
-fn todas_as_pastas(
-    base: &Path,
-    partes: &mut Vec<String>,
-    esquema: &EsquemaCompilado,
-    saida: &mut Vec<PathBuf>,
-) {
+/// Nomes das pastas dentro de `base`, em ordem alfabética (nenhum, se ela não existe).
+fn subpastas(base: &Path) -> Vec<String> {
     let mut nomes: Vec<String> = std::fs::read_dir(base)
-        .into_iter()
-        .flatten()
-        .flatten()
-        // `file_type` não segue atalhos de pasta: não há risco de volta sem fim.
-        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
-        .filter_map(|e| e.file_name().into_string().ok())
-        .filter(|n| !n.starts_with('.') && !n.eq_ignore_ascii_case("_gsdata_"))
-        .collect();
-    nomes.sort_by_cached_key(|n| normalizar(n));
-    for nome in nomes {
-        let pasta = base.join(&nome);
-        partes.push(nome);
-        if !esquema.na_caixa(partes) {
-            saida.push(pasta.clone());
-            todas_as_pastas(&pasta, partes, esquema, saida);
-        }
-        partes.pop();
-    }
-}
-
-/// Pastas reais que correspondem às propostas. Uma pasta que já existe é usada como está escrita
-/// no disco (maiúsculas e acentos); a pasta livre vira uma opção para cada pasta existente.
-fn pastas_no_disco(base: PathBuf, partes: &[String]) -> Vec<PathBuf> {
-    let Some((parte, resto)) = partes.split_first() else { return vec![base] };
-    let mut existentes: Vec<String> = std::fs::read_dir(&base)
         .into_iter()
         .flatten()
         .flatten()
         .filter(|e| e.path().is_dir())
         .filter_map(|e| e.file_name().into_string().ok())
         .collect();
-    existentes.sort_by_key(|n| normalizar(n));
+    nomes.sort_by_key(|n| normalizar(n));
+    nomes
+}
+
+/// Pastas reais que correspondem às propostas. Uma pasta que já existe é usada como está escrita
+/// no disco (maiúsculas e acentos); a pasta livre vira uma opção para cada pasta existente.
+fn pastas_no_disco(base: PathBuf, partes: &[String]) -> Vec<PathBuf> {
+    let Some((parte, resto)) = partes.split_first() else { return vec![base] };
+    let existentes = subpastas(&base);
     if parte == PASTA_LIVRE {
         return existentes.iter().flat_map(|n| pastas_no_disco(base.join(n), resto)).collect();
     }

@@ -4,7 +4,8 @@
 //! gaveta, o tipo de arquivo e os detalhes que formam o nome; o app mostra o nome e a pasta, e só
 //! move depois da confirmação, pelo mesmo caminho de "Renomear e mover" (ver `operacao`).
 
-use crate::esquema::{DETALHE_TIPO, EsquemaCompilado, MODELOS, normalizar};
+use crate::cadastro;
+use crate::esquema::{ARQUIVO_ESQUEMA, DETALHE_TIPO, EsquemaCompilado, MODELOS, normalizar};
 use crate::ficha::{self, Alteracao};
 use crate::gabinete::{self, EstadoEsquema};
 use crate::navegacao::{self, Arquivo};
@@ -28,6 +29,8 @@ pub struct Caixa {
     pub nome_gaveta: Option<String>,
     pub gavetas: Vec<String>,
     pub arquivos: Vec<ArquivoEntrada>,
+    /// O que muda se o esquema for atualizado pelo modelo do app. Vazio = está em dia.
+    pub atualizacao: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -50,6 +53,8 @@ pub struct Aberto {
     /// Gaveta e valores que o nome do arquivo já diz, ou que a ficha já tem.
     pub gaveta: Option<String>,
     pub valores: BTreeMap<String, String>,
+    /// Detalhe que dá nome às pastas do primeiro nível (ex.: tema) e as pastas que já existem.
+    pub pastas: BTreeMap<String, Vec<String>>,
     /// Outro documento presente com o mesmo conteúdo.
     pub copia_de: Option<String>,
 }
@@ -140,6 +145,12 @@ pub fn caixa(conn: &Connection, raiz: &Path, esquema: &EsquemaCompilado) -> Resu
             None => Vec::new(),
         },
         arquivos,
+        // Um problema aqui não impede de usar a caixa: só não oferece a atualização.
+        atualizacao: std::fs::read_to_string(raiz.join(ARQUIVO_ESQUEMA))
+            .ok()
+            .and_then(|t| cadastro::atualizacao_do_modelo(&t).ok().flatten())
+            .map(|(_, mudancas)| mudancas)
+            .unwrap_or_default(),
     })
 }
 
@@ -289,7 +300,20 @@ pub fn abrir(
         )
         .optional()
         .map_err(erro_bd)?;
-    Ok(Aberto { ficha, gaveta, valores, copia_de })
+    let pastas = esquema
+        .detalhe_da_pasta()
+        .map(|d| {
+            let nomes = pastas_da_raiz(raiz)
+                .into_iter()
+                .filter(|n| !esquema.na_caixa(std::slice::from_ref(n)))
+                // Pastas ocultas e as de controle do GoodSync não são temas.
+                .filter(|n| !n.starts_with('.') && !n.eq_ignore_ascii_case("_gsdata_"))
+                .collect();
+            (d.codigo.clone(), nomes)
+        })
+        .into_iter()
+        .collect();
+    Ok(Aberto { ficha, gaveta, valores, pastas, copia_de })
 }
 
 /// Confere os valores e devolve-os na forma do esquema (vazio = sem valor).
@@ -386,7 +410,7 @@ pub fn arquivar(
 mod testes {
     use super::*;
     use crate::gabinete::{Esquemas, criar_esquema};
-    use crate::{cadastro, catalogo, varredura};
+    use crate::{catalogo, varredura};
     use std::fs;
     use std::sync::Arc;
 
@@ -505,7 +529,7 @@ mod testes {
 
     #[test]
     fn definir_a_caixa_no_esquema() {
-        let (d, raiz, conn, estado) = preparar(1, &["Entrada/lc214.pdf", "Normas/x.pdf"]);
+        let (d, raiz, conn, estado) = preparar(1, &["Entrada/lc214.pdf", "Reforma/x.pdf"]);
         let c = caixa(&conn, &raiz, &esquema(&estado)).unwrap();
         assert_eq!((c.pasta, c.sugestao.as_str(), c.nome_gaveta), (None, "Entrada", None));
         let copias = tempfile::tempdir().unwrap();
@@ -520,13 +544,11 @@ mod testes {
         // Gabinete sem gavetas: basta o tipo e os detalhes.
         let norma = escolha(
             None,
-            &[("tipo_arquivo", "NORMA"), ("especie", "LC"), ("numero", "214"), ("ano", "2025"), ("titulo", "Reforma")],
+            &[("tipo_arquivo", "NORMA"), ("especie", "LC"), ("numero", "214"), ("ano", "2025"), ("titulo", "Reforma"), ("tema", "Reforma")],
         );
         let p = conferir(&conn, c.arquivos[0].arquivo.documento.id, &raiz, &e, &norma).unwrap().proposta.unwrap();
         assert_eq!(p.nome_depois, "LC-214-2025 - Reforma.pdf");
-        // A pasta é escolhida entre as que existem; a caixa de entrada não aparece.
-        assert!(p.escolher_pasta);
-        assert_eq!(p.opcoes.iter().map(|o| o.pasta.as_str()).collect::<Vec<_>>(), ["Normas"]);
+        assert_eq!(p.opcoes[0].pasta.replace('\\', "/"), "Reforma/Legislação");
 
         cadastro::desfazer(&raiz, copias.path()).unwrap();
         assert!(!fs::read_to_string(raiz.join(crate::esquema::ARQUIVO_ESQUEMA)).unwrap().contains("[caixa_entrada]"));
@@ -537,30 +559,45 @@ mod testes {
     }
 
     #[test]
-    fn na_biblioteca_a_pessoa_escolhe_a_pasta() {
-        let (_d, raiz, mut conn, _) =
-            preparar(1, &["Entrada/manual.pdf", "Reforma/Guias/x.pdf", "Holding/y.pdf", "_gsdata_/z.txt"]);
+    fn na_biblioteca_o_tema_e_o_tipo_dao_a_pasta() {
+        let (_d, raiz, mut conn, _) = preparar(
+            1,
+            &["Entrada/manual.pdf", "Entrada/n.pdf", "Reforma/Guias/x.pdf", "Reforma/Legislação/Projetos de Lei/y.pdf",
+              "Holding/y.pdf", "_gsdata_/z.txt"],
+        );
         let copias = tempfile::tempdir().unwrap();
         cadastro::salvar_caixa_entrada(&raiz, copias.path(), "Entrada").unwrap();
         let estado = Esquemas::default().recarregar(&raiz);
         let e = esquema(&estado);
-        let id = caixa(&conn, &raiz, &e).unwrap().arquivos[0].arquivo.documento.id;
-        let v = escolha(None, &[("tipo_arquivo", "MANUAL"), ("fonte", "RFB"), ("titulo", "CBS")]);
-        let p = conferir(&conn, id, &raiz, &e, &v).unwrap().proposta.unwrap();
-        let guias = Path::new("Reforma").join("Guias").to_string_lossy().into_owned();
-        let opcoes: Vec<(&str, bool)> = p.opcoes.iter().map(|o| (o.pasta.as_str(), o.pasta_nova)).collect();
-        assert_eq!(
-            opcoes,
-            [("Holding", false), ("Reforma", false), (guias.as_str(), false), ("Manuais e guias", true)]
-        );
-        arquivar(&mut conn, id, &raiz, &estado, &v, &p.caminho_antes, &p.opcoes[2].caminho).unwrap();
+        let ids: Vec<i64> =
+            caixa(&conn, &raiz, &e).unwrap().arquivos.iter().map(|a| a.arquivo.documento.id).collect();
+        let a = abrir(&conn, ids[0], &raiz, &e).unwrap();
+        assert_eq!(a.pastas["tema"], ["Holding", "Reforma"], "só o primeiro nível, sem a caixa");
+        let manual = |tema| escolha(None, &[("tipo_arquivo", "MANUAL"), ("fonte", "RFB"), ("titulo", "CBS"), ("tema", tema)]);
+        let ver = |id, v: &Escolha| {
+            let mut p = conferir(&conn, id, &raiz, &e, v).unwrap().proposta.unwrap();
+            assert_eq!(p.opcoes.len(), 1);
+            let o = p.opcoes.remove(0);
+            (o.pasta.replace('\\', "/"), o.pasta_nova, o.caminho, p.caminho_antes)
+        };
+        assert_eq!(ver(ids[0], &manual("Simples Nacional")).0, "Simples Nacional/Guias");
+        assert!(ver(ids[0], &manual("Holding")).1, "Holding ainda não tem Guias");
+        let norma = |especie| {
+            escolha(None, &[("tipo_arquivo", "NORMA"), ("especie", especie), ("numero", "68"), ("ano", "2024"),
+                            ("titulo", "CBS"), ("tema", "Reforma")])
+        };
+        assert_eq!(ver(ids[1], &norma("PL")).0, "Reforma/Legislação/Projetos de Lei");
+        assert_eq!(ver(ids[1], &norma("Decreto")).0, "Reforma/Legislação", "sem a subpasta, não cria");
+
+        let v = manual("reforma");
+        let (pasta, nova, destino, antes) = ver(ids[0], &v);
+        assert_eq!((pasta.as_str(), nova), ("Reforma/Guias", false));
+        arquivar(&mut conn, ids[0], &raiz, &estado, &v, &antes, &destino).unwrap();
         assert!(raiz.join("Reforma").join("Guias").join("RFB - CBS.pdf").is_file());
-        assert!(!raiz.join("Manuais e guias").exists(), "nenhuma pasta criada sem pedir");
         let situacao: String =
-            conn.query_row("SELECT situacao FROM documento WHERE id = ?1", [id], |l| l.get(0)).unwrap();
+            conn.query_row("SELECT situacao FROM documento WHERE id = ?1", [ids[0]], |l| l.get(0)).unwrap();
         assert_eq!(situacao, "no_padrao");
-        // Depois de arquivado, renomear pela ficha mantém a pasta escolhida.
-        assert!(operacao::propor(&conn, id, &raiz, &e, None, &[]).unwrap().sem_mudanca);
+        assert!(operacao::propor(&conn, ids[0], &raiz, &e, None, &[]).unwrap().sem_mudanca);
     }
 
     #[test]

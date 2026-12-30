@@ -9,7 +9,7 @@
 //!
 //! Nenhum documento é movido ou renomeado: só a classificação (ficha e situação) muda.
 
-use crate::esquema::{ARQUIVO_ESQUEMA, Esquema, EsquemaCompilado, TipoDetalhe, normalizar};
+use crate::esquema::{MODELOS, ARQUIVO_ESQUEMA, Esquema, EsquemaCompilado, TipoDetalhe, normalizar};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -737,6 +737,75 @@ fn com_caixa_entrada(texto: &str, pasta: &str) -> Result<String, String> {
     Ok(novo)
 }
 
+/// O modelo que vem com o app é mais novo que este esquema? Devolve o texto atualizado e o que
+/// muda: a pasta de cada tipo do modelo e os tipos que faltam. O resto fica como está.
+pub fn atualizacao_do_modelo(texto: &str) -> Result<Option<(String, Vec<String>)>, String> {
+    let atual = EsquemaCompilado::de_texto(texto)?.esquema;
+    let Some((_, _, modelo)) = MODELOS.iter().find(|(c, _, _)| *c == atual.gabinete.codigo) else {
+        return Ok(None);
+    };
+    let versao = EsquemaCompilado::de_texto(modelo)?.esquema.gabinete.versao_esquema;
+    if atual.gabinete.versao_esquema >= versao {
+        return Ok(None);
+    }
+    let (_, detalhes, tipos_modelo, _) = ler(modelo)?;
+    let (_, _, tipos, _) = ler(texto)?;
+    let mostrar = |pasta: &str| {
+        let mut p = pasta.trim_end_matches(r"\**").to_string();
+        for d in &detalhes {
+            p = p
+                .replace(&format!("[{{{}}}]", d.codigo), &format!("({}, se a pasta existir)", d.nome))
+                .replace(&format!("{{{}}}", d.codigo), &format!("({})", d.nome));
+        }
+        p
+    };
+    let atualizado = crate::nomes_antigos::atualizar(texto)?;
+    let mut doc: DocumentMut =
+        atualizado.parse().map_err(|e| format!("Erro no arquivo de esquema: {e}"))?;
+    let mut mudancas = Vec::new();
+    for t in &tipos_modelo {
+        // Os tipos com várias pastas dependem de condições: não se atualizam por aqui.
+        let [novo] = t.destinos.as_slice() else { continue };
+        match tipos.iter().find(|x| x.codigo == t.codigo) {
+            Some(x) => {
+                let [antes] = x.destinos.as_slice() else { continue };
+                if antes.pasta != novo.pasta {
+                    definir_pasta_destino(tabela_mut(&mut doc, "tipo_arquivo", &t.codigo)?, 0, &novo.pasta)?;
+                    mudancas.push(format!("{}: {} → {}", x.nome, mostrar(&antes.pasta), mostrar(&novo.pasta)));
+                }
+            }
+            None => {
+                adicionar_tabela(&mut doc, "tipo_arquivo", tabela_tipo(t));
+                mudancas.push(format!("{} (tipo novo): {}", t.nome, mostrar(&novo.pasta)));
+            }
+        }
+    }
+    let pastas = EsquemaCompilado::de_texto(modelo)?.esquema.modelo_pastas.pastas;
+    if let Some(t) = doc.get_mut("modelo_pastas").and_then(Item::as_table_mut) {
+        definir(t, "pastas", Some(lista_formatada(&pastas)));
+    }
+    if let Some(t) = doc.get_mut("gabinete").and_then(Item::as_table_mut) {
+        definir(t, "versao_esquema", Some(i64::from(versao).into()));
+    }
+    let novo = doc.to_string();
+    EsquemaCompilado::de_texto(&novo)?;
+    Ok(Some((novo, mudancas)))
+}
+
+/// Grava a atualização, guardando a versão anterior. `confirmadas` são as mudanças que a pessoa
+/// viu; se o arquivo mudou desde então, nada é gravado.
+pub fn atualizar_pelo_modelo(raiz: &Path, copias: &Path, confirmadas: &[String]) -> Result<(), String> {
+    let texto = ler_arquivo(raiz)?;
+    match atualizacao_do_modelo(&texto)? {
+        Some((novo, mudancas)) if mudancas == confirmadas => {
+            guardar_copia(raiz, copias, &texto, ".toml")?;
+            std::fs::write(raiz.join(ARQUIVO_ESQUEMA), novo)
+                .map_err(|e| format!("Não foi possível gravar {ARQUIVO_ESQUEMA}: {e}"))
+        }
+        _ => Err("O esquema mudou depois da confirmação. Confira de novo.".into()),
+    }
+}
+
 /// Volta o esquema para a cópia anterior mais recente. O texto atual também é guardado.
 pub fn desfazer(raiz: &Path, copias: &Path) -> Result<(), String> {
     let Some(copia) = copias_da_pasta(raiz, copias).into_iter().next() else {
@@ -758,7 +827,6 @@ pub fn desfazer(raiz: &Path, copias: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod testes {
     use super::*;
-    use crate::esquema::MODELOS;
 
     /// Os modelos com quebras de linha "\n" (no Windows o Git pode trazê-los com CRLF).
     fn lf(texto: &str) -> String {
@@ -769,6 +837,33 @@ mod testes {
         let texto = &texto.replace("\r\n", "\n");
         let (_, detalhes, tipos, abreviacoes) = ler(texto).unwrap();
         CadastroEditado { detalhes, tipos, abreviacoes }
+    }
+
+    #[test]
+    fn atualiza_a_biblioteca_pelo_modelo() {
+        let v1 = lf(include_str!("../testes/biblioteca_v1.toml")) + "\n[caixa_entrada]\npasta = \"Entrada\"\n";
+        let (novo, mudancas) = atualizacao_do_modelo(&v1).unwrap().unwrap();
+        assert_eq!(mudancas.len(), 9);
+        assert!(mudancas.contains(&r"Manual/Guia: Manuais e guias → (Tema)\Guias".to_string()), "{mudancas:?}");
+        assert_eq!(mudancas[0], r"Norma: Normas → (Tema)\Legislação\(Espécie normativa, se a pasta existir)");
+        assert!(novo.contains("# sem lista inicial") || novo.contains("sem lista inicial"), "comentários ficam");
+        let e = EsquemaCompilado::de_texto(&novo).unwrap();
+        assert_eq!(e.esquema.caixa_entrada.as_ref().unwrap().pasta, "Entrada");
+        let c = e.classificar(&Path::new("Holding").join("Cursos e Eventos").join("CRC - Aula.pdf"));
+        assert!(c.valores.contains(&("tipo_arquivo".into(), "CURSO".into())), "{c:?}");
+        assert!(atualizacao_do_modelo(&novo).unwrap().is_none(), "só uma vez");
+        assert!(atualizacao_do_modelo(MODELOS[0].2).unwrap().is_none());
+
+        let raiz = tempfile::tempdir().unwrap();
+        let copias = tempfile::tempdir().unwrap();
+        let arquivo = raiz.path().join(ARQUIVO_ESQUEMA);
+        std::fs::write(&arquivo, &v1).unwrap();
+        assert!(atualizar_pelo_modelo(raiz.path(), copias.path(), &[]).is_err());
+        assert_eq!(std::fs::read_to_string(&arquivo).unwrap(), v1);
+        atualizar_pelo_modelo(raiz.path(), copias.path(), &mudancas).unwrap();
+        assert_eq!(std::fs::read_to_string(&arquivo).unwrap(), novo);
+        desfazer(raiz.path(), copias.path()).unwrap();
+        assert_eq!(std::fs::read_to_string(&arquivo).unwrap(), v1);
     }
 
     #[test]

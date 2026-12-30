@@ -628,7 +628,9 @@ export default function TelaCadastro({ pasta, onFechar, onSalvo }: Props) {
                 <p className="dica">
                   Pastas relativas à gaveta. <code>{"{AAAA}"}</code> = pasta de ano,{" "}
                   <code>{"{AAAA-MM}"}</code> = pasta de mês, <code>{"{*}"}</code> = qualquer
-                  pasta, <code>**</code> = qualquer quantidade de pastas.
+                  pasta, <code>**</code> = qualquer quantidade de pastas. Num gabinete sem gavetas,{" "}
+                  <code>{"{tema}"}</code> = pasta com o valor do detalhe (só a primeira) e{" "}
+                  <code>{"[{especie}]"}</code> = subpasta usada só se já existir (só a última).
                 </p>
               </div>
               <table className="tabela-tipos">

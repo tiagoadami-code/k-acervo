@@ -1,18 +1,19 @@
 # Esquema do gabinete Biblioteca técnica — K-Acervo
 #
 # Este arquivo fica na pasta raiz da biblioteca e pode ser editado à mão.
-# Linhas começadas por # são comentários. A Biblioteca não tem gavetas: cada tipo de
-# material tem uma pasta sugerida, logo abaixo da pasta raiz.
-# As pastas abaixo são só sugestões: ao arquivar, a pessoa escolhe entre as pastas que existem.
+# Linhas começadas por # são comentários. A Biblioteca não tem gavetas: o primeiro nível são
+# os temas (ex.: Reforma Tributária) e, em cada tema, há uma pasta por tipo de material.
+# {tema} = a pasta do tema. [{especie}] = subpasta da espécie, usada só quando já existe
+# (o nome da pasta pode ser o significado da abreviação, também no plural: LC, Projetos de Lei).
 
 [gabinete]
 codigo = "biblioteca"
 nome = "Biblioteca técnica"
-versao_esquema = 1
+versao_esquema = 2
 descricao = "Normas, livros, manuais, cartilhas, estudos, apresentações e notícias"
 
 [modelo_pastas]
-pastas = ["Normas", "Ebooks e livros", "Manuais e guias", "Cartilhas", "Estudos e artigos", "Apresentações", "Notícias"]
+pastas = ["Legislação", "Ebooks", "Guias", "Cartilhas", "Estudos", "Apresentações", "Notícias", "Cursos e Eventos", "Outros"]
 
 # ============================== Detalhes ==============================
 
@@ -86,37 +87,47 @@ padrao = "{fonte} - {titulo}"                                  # SEBRAE - Guia d
 [[tipo_arquivo]]
 codigo = "NORMA"
 nome = "Norma"
-pasta = 'Normas\**'
+pasta = '{tema}\Legislação\[{especie}]\**'
 
 [[tipo_arquivo]]
 codigo = "LIVRO"
 nome = "Ebook/Livro"
-pasta = 'Ebooks e livros\**'
+pasta = '{tema}\Ebooks\**'
 
 [[tipo_arquivo]]
 codigo = "MANUAL"
 nome = "Manual/Guia"
-pasta = 'Manuais e guias\**'
+pasta = '{tema}\Guias\**'
 
 [[tipo_arquivo]]
 codigo = "CARTILHA"
 nome = "Cartilha"
-pasta = 'Cartilhas\**'
+pasta = '{tema}\Cartilhas\**'
 
 [[tipo_arquivo]]
 codigo = "ESTUDO"
 nome = "Estudo/Artigo"
-pasta = 'Estudos e artigos\**'
+pasta = '{tema}\Estudos\**'
 
 [[tipo_arquivo]]
 codigo = "APRESENTACAO"
 nome = "Apresentação"
-pasta = 'Apresentações\**'
+pasta = '{tema}\Apresentações\**'
 
 [[tipo_arquivo]]
 codigo = "NOTICIA"
 nome = "Notícia"
-pasta = 'Notícias\**'
+pasta = '{tema}\Notícias\**'
+
+[[tipo_arquivo]]
+codigo = "CURSO"
+nome = "Curso/Evento"
+pasta = '{tema}\Cursos e Eventos\**'
+
+[[tipo_arquivo]]
+codigo = "OUTRO"
+nome = "Outros"
+pasta = '{tema}\Outros\**'
 
 # ---------- Abreviações da busca ----------
 # Digitar um lado também procura o outro: "LC 214" acha "Lei Complementar 214" e vice-versa.

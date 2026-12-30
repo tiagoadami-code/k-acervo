@@ -443,10 +443,16 @@ impl EsquemaCompilado {
             .file_stem()
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_default();
+        // Na caixa de entrada, a pasta ainda não diz nada sobre o documento.
+        let na_caixa = self.na_caixa(pastas);
+        if let (Some(d), Some(p), false) = (self.detalhe_da_pasta(), pastas_no_gaveta.first(), na_caixa) {
+            valores.push((d.codigo.clone(), self.canonico(&d.codigo, p)));
+        }
         let tipos_pela_pasta: Vec<&TipoArquivo> = self
             .esquema
             .tipos
             .iter()
+            .filter(|_| !na_caixa)
             .filter(|t| destinos(t).iter().any(|d| pasta_casa(&d.pasta, pastas_no_gaveta)))
             .collect();
 
@@ -504,7 +510,8 @@ impl EsquemaCompilado {
             // Pasta de destino.
             let destino = tipo.and_then(|t| {
                 destinos(t).into_iter().find(|d| {
-                    pasta_casa(&d.pasta, pastas_no_gaveta)
+                    !na_caixa
+                        && pasta_casa(&d.pasta, pastas_no_gaveta)
                         && d.quando.iter().all(|(f, v)| tem_valor(&candidato, f, v))
                 })
             });
@@ -542,19 +549,7 @@ impl EsquemaCompilado {
                 }
             }
 
-            // Pasta à escolha da pessoa: qualquer uma serve, menos a caixa de entrada e a raiz.
-            let livre = !pastas.is_empty()
-                && !self.na_caixa(pastas)
-                && match tipo {
-                    Some(t) => self.pasta_a_escolha(t),
-                    None => self.esquema.tipos.iter().all(|t| self.pasta_a_escolha(t)),
-                };
             return match (tipo, destino) {
-                _ if livre => Classificacao {
-                    valores: candidato,
-                    situacao: Situacao::NoPadrao,
-                    motivo: String::new(),
-                },
                 (Some(_), Some(_)) => Classificacao {
                     valores: candidato,
                     situacao: Situacao::NoPadrao,
@@ -612,6 +607,7 @@ impl EsquemaCompilado {
             .map(|c| c.as_os_str().to_string_lossy().into_owned())
             .collect();
         let arquivo = pastas.pop().ok_or("Caminho vazio")?;
+        let na_caixa = self.na_caixa(&pastas);
         let gaveta = match gaveta_nova {
             Some(g) => {
                 pastas.clear();
@@ -691,7 +687,16 @@ impl EsquemaCompilado {
         if possiveis.iter().any(|d| !d.quando.is_empty()) {
             possiveis.retain(|d| !d.quando.is_empty());
         }
-        let na_atual = possiveis.iter().position(|d| pasta_casa(&d.pasta, &pastas));
+        // Pastas que os valores da ficha indicam para o primeiro nível (ex.: os temas).
+        let da_ficha: Vec<String> = self
+            .detalhe_da_pasta()
+            .map(|d| valores.iter().filter(|(c, _)| *c == d.codigo).map(|(_, v)| valor_para_pasta(v)).collect())
+            .unwrap_or_default();
+        let outra_pasta = !da_ficha.is_empty()
+            && pastas.first().is_some_and(|p| !da_ficha.iter().any(|v| normalizar(v) == normalizar(p)));
+        let na_atual = possiveis
+            .iter()
+            .position(|d| !na_caixa && !outra_pasta && pasta_casa(&d.pasta, &pastas));
         let destino = match (na_atual, possiveis.len()) {
             (Some(i), _) => &possiveis[i],
             (None, 1) => &possiveis[0],
@@ -714,6 +719,7 @@ impl EsquemaCompilado {
             }
         };
         let partes: Vec<&str> = destino.pasta.split(['\\', '/']).filter(|p| !p.is_empty()).collect();
+        let mut subpasta = Vec::new();
         let destino_pastas = if na_atual.is_some() && partes.contains(&"**") {
             pastas.clone()
         } else {
@@ -730,17 +736,29 @@ impl EsquemaCompilado {
                         campo(REFERENCIA, Some(p.trim_matches(['{', '}'])))
                             .map_err(|f| format!("Para achar a pasta, falta preencher na ficha: {f}."))?,
                     ),
-                    literal => saida.push(literal.to_string()),
+                    // Subpasta opcional: quem confere se ela existe é a operação, no disco.
+                    p if p.starts_with('[') => {
+                        if let Some(v) = codigo_na_pasta(p).and_then(valor) {
+                            subpasta = self.nomes_do_valor(v);
+                        }
+                    }
+                    p => match codigo_na_pasta(p) {
+                        Some(c) => {
+                            let nome = self.detalhe(c).map_or(c, |d| d.nome.as_str());
+                            let v = da_ficha.first().filter(|v| !v.is_empty()).ok_or_else(|| {
+                                format!("Para achar a pasta, falta preencher na ficha: {nome}.")
+                            })?;
+                            saida.push(v.clone());
+                        }
+                        None => saida.push(p.to_string()),
+                    },
                 }
             }
             saida
         };
-
-        // Num gabinete sem gavetas, a pasta do esquema é só uma sugestão: o documento fica onde
-        // está ou, saindo da caixa de entrada, a pessoa escolhe a pasta.
-        let a_escolha = self.pasta_a_escolha(tipo);
-        let escolher_pasta = a_escolha && (pastas.is_empty() || self.na_caixa(&pastas));
-        let ficar_em = (a_escolha && !escolher_pasta).then(|| pastas.clone());
+        if gaveta.is_none() && self.na_caixa(&destino_pastas) {
+            return Err(format!("\"{}\" é a caixa de entrada. Escolha outro nome.", destino_pastas[0]));
+        }
 
         // Prova: o nome novo, na pasta nova, precisa ser reconhecido como o mesmo tipo.
         let mut prova: std::path::PathBuf = gaveta.iter().collect();
@@ -752,16 +770,17 @@ impl EsquemaCompilado {
                 "O nome gerado (\"{nome}\") não segue a regra de nome do gabinete. Confira os valores da ficha."
             ));
         }
-        Ok(Proposta { nome, gaveta, pastas: ficar_em.unwrap_or(destino_pastas), escolher_pasta })
+        Ok(Proposta { nome, gaveta, pastas: destino_pastas, subpasta })
     }
 
-    /// A pasta deste tipo é escolhida pela pessoa? Vale nos gabinetes sem gavetas, para os
-    /// tipos em que o esquema deixa as subpastas livres (`\**`).
-    fn pasta_a_escolha(&self, tipo: &TipoArquivo) -> bool {
-        let destinos = destinos(tipo);
-        self.esquema.gaveta.is_none()
-            && !destinos.is_empty()
-            && destinos.iter().all(|d| d.pasta.split(['\\', '/']).next_back() == Some("**"))
+    /// Detalhe que dá nome às pastas do primeiro nível (ex.: '{tema}\Guias\**' → tema).
+    pub fn detalhe_da_pasta(&self) -> Option<&Detalhe> {
+        self.esquema
+            .tipos
+            .iter()
+            .flat_map(destinos)
+            .find_map(|d| codigo_na_pasta(d.pasta.split(['\\', '/']).next()?).map(str::to_string))
+            .and_then(|c| self.detalhe(&c))
     }
 
     /// As pastas (a partir da raiz) ficam na caixa de entrada ou dentro dela?
@@ -771,6 +790,19 @@ impl EsquemaCompilado {
             pastas.len() >= caixa.len()
                 && caixa.iter().zip(pastas).all(|(a, b)| normalizar(a) == normalizar(b))
         })
+    }
+
+    /// O valor e o outro lado das abreviações dele (LC → Lei Complementar).
+    fn nomes_do_valor(&self, valor: &str) -> Vec<String> {
+        let mut nomes = vec![valor.to_string()];
+        for (sigla, significado) in &self.esquema.abreviacoes {
+            if normalizar(sigla) == normalizar(valor) {
+                nomes.push(significado.clone());
+            } else if normalizar(significado) == normalizar(valor) {
+                nomes.push(sigla.clone());
+            }
+        }
+        nomes
     }
 
     /// Regras de nome que valem para o tipo: a própria dele ou, sem ela, as gerais.
@@ -818,6 +850,11 @@ impl EsquemaCompilado {
         }
         // Tipo com mais de um destino: os detalhes que separam um do outro.
         let lista = destinos(t);
+        for parte in lista.iter().flat_map(|d| d.pasta.split(['\\', '/'])) {
+            if let Some(c) = codigo_na_pasta(parte) {
+                anotar(c, !parte.starts_with('['));
+            }
+        }
         if lista.len() > 1 {
             for d in lista.iter().flat_map(|d| d.quando.keys().chain(d.fixos.keys())) {
                 if !t.fixos.contains_key(d) {
@@ -901,8 +938,37 @@ pub struct Proposta {
     pub gaveta: Option<String>,
     /// Pastas dentro da gaveta. Pode conter [`PASTA_LIVRE`], que a pessoa escolhe.
     pub pastas: Vec<String>,
-    /// Gabinete sem gavetas: `pastas` é só a sugestão do esquema, e a pessoa escolhe a pasta.
-    pub escolher_pasta: bool,
+    /// Nomes de uma subpasta a usar dentro da última, se ela já existir no disco (ver
+    /// [`subpasta_serve`]). Vazio = nenhuma.
+    pub subpasta: Vec<String>,
+}
+
+/// Código do detalhe num pedaço de pasta: "{tema}" ou "[{especie}]".
+fn codigo_na_pasta(parte: &str) -> Option<&str> {
+    let p = parte.strip_prefix('[').and_then(|p| p.strip_suffix(']')).unwrap_or(parte);
+    let c = p.strip_prefix('{')?.strip_suffix('}')?;
+    (!matches!(c, "*" | "AAAA" | "AAAA-MM")).then_some(c)
+}
+
+/// Nome de pasta para um valor: numa lista em árvore, só o primeiro nível.
+fn valor_para_pasta(valor: &str) -> String {
+    texto_para_nome(valor.split('>').next().unwrap_or_default().trim())
+}
+
+/// A pasta do disco corresponde a um dos nomes? Aceita o plural e um complemento depois de
+/// " - " ("Atos Conjuntos - CGIBS" serve para Ato Conjunto).
+pub fn subpasta_serve(pasta: &str, nomes: &[String]) -> bool {
+    let singular = |s: &str| -> Vec<String> {
+        normalizar(s)
+            .split_whitespace()
+            .map(|p| match p.strip_suffix("oes") {
+                Some(r) => format!("{r}ao"),
+                None => p.strip_suffix('s').unwrap_or(p).to_string(),
+            })
+            .collect()
+    };
+    let pasta = singular(pasta.split(" - ").next().unwrap_or_default());
+    nomes.iter().any(|n| singular(n) == pasta)
 }
 
 /// Preenche uma regra de nome. Um trecho opcional `[...]` sem valor sai do nome; os detalhes
@@ -1017,6 +1083,20 @@ fn validar(e: &Esquema, erros: &mut Vec<String>) {
         }
         if t.pasta.is_none() && t.destino.is_empty() {
             erros.push(format!("O tipo {} não tem pasta de destino", t.codigo));
+        }
+        for d in destinos(t) {
+            let partes: Vec<&str> = d.pasta.split(['\\', '/']).filter(|p| !p.is_empty()).collect();
+            for (i, parte) in partes.iter().enumerate() {
+                let Some(c) = codigo_na_pasta(parte) else { continue };
+                let no_fim = partes[i + 1..].iter().all(|p| *p == "**");
+                if !codigos.contains(c) {
+                    erros.push(format!("Tipo {}: a pasta usa um detalhe desconhecido \"{c}\"", t.codigo));
+                } else if parte.starts_with('[') && !no_fim {
+                    erros.push(format!("Tipo {}: a subpasta {parte} só pode ser a última", t.codigo));
+                } else if !parte.starts_with('[') && i > 0 {
+                    erros.push(format!("Tipo {}: {parte} só pode ser a primeira pasta", t.codigo));
+                }
+            }
         }
         if let Some(d) = &t.data_que_vale {
             match e.detalhes.iter().find(|f| &f.codigo == d) {
@@ -1240,6 +1320,10 @@ fn casa_partes(padrao: &[&str], pastas: &[String]) -> bool {
     match padrao.split_first() {
         None => pastas.is_empty(),
         Some((&"**", resto)) => (0..=pastas.len()).any(|i| casa_partes(resto, &pastas[i..])),
+        // Subpasta opcional.
+        Some((p, resto)) if p.starts_with('[') && codigo_na_pasta(p).is_some() => {
+            casa_partes(resto, pastas) || (!pastas.is_empty() && casa_partes(resto, &pastas[1..]))
+        }
         Some((p, resto)) => match pastas.split_first() {
             Some((pasta, outras)) => casa_uma(p, pasta) && casa_partes(resto, outras),
             None => false,
@@ -1251,6 +1335,7 @@ fn casa_uma(padrao: &str, pasta: &str) -> bool {
     let so_digitos = |s: &str| s.chars().all(|c| c.is_ascii_digit());
     match padrao {
         "{*}" => true,
+        p if codigo_na_pasta(p).is_some() => true,
         "{AAAA}" => pasta.len() == 4 && so_digitos(pasta),
         "{AAAA-MM}" => {
             pasta.len() == 7
@@ -1422,26 +1507,61 @@ mod testes {
     }
 
     #[test]
-    fn propor_na_biblioteca_mantem_a_subpasta() {
+    fn propor_na_biblioteca_usa_o_tema_e_o_tipo() {
         let v = [("tipo_arquivo", "NORMA"), ("especie", "LC"), ("numero", "214"), ("ano", "2025"), ("titulo", "Reforma")];
+        let com = |tema| [&v[..], &[("tema", tema)]].concat();
+        // Já está na pasta do tipo: a subpasta fica.
         assert_eq!(
-            proposta(1, "Normas/Federais/lc214.pdf", &v).unwrap(),
-            ("Normas/Federais".into(), "LC-214-2025 - Reforma.pdf".into())
+            proposta(1, "Reforma/Legislacao/Federais/lc214.pdf", &com("Reforma")).unwrap(),
+            ("Reforma/Legislacao/Federais".into(), "LC-214-2025 - Reforma.pdf".into())
         );
-        // A pasta é escolha da pessoa: renomear não tira o documento de onde está.
-        assert_eq!(proposta(1, "Holding/Legislação/lc214.pdf", &v).unwrap().0, "Holding/Legislação");
+        assert_eq!(proposta(1, "Reforma/lc214.pdf", &com("Reforma")).unwrap().0, "Reforma/Legislação");
+        // Tema trocado na ficha: muda de pasta. Tema em árvore: vale o primeiro nível.
+        assert_eq!(proposta(1, "Reforma/Legislacao/x.pdf", &com("Holding")).unwrap().0, "Holding/Legislação");
+        assert_eq!(proposta(1, "x.pdf", &com("Tributário > Consumo")).unwrap().0, "Tributário/Legislação");
+        assert!(proposta(1, "x.pdf", &v).unwrap_err().contains("Tema"));
+        let e = bib();
+        let campos = e.campos_do_tipo("MANUAL");
+        assert_eq!(campos[0], ("tema".to_string(), true));
+        let v: Vec<(String, String)> = com("Reforma").iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
+        let p = e.propor(Path::new("x.pdf"), &v, None).unwrap();
+        assert_eq!(p.subpasta, ["LC", "Lei Complementar"]);
     }
 
     #[test]
-    fn biblioteca_aceita_qualquer_pasta_menos_a_caixa() {
+    fn subpasta_da_especie() {
+        let serve = |p: &str, n: &[&str]| subpasta_serve(p, &n.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert!(serve("Lei Complementar", &["LC", "Lei Complementar"]));
+        assert!(serve("Projetos de Lei", &["PL", "Projeto de Lei"]));
+        assert!(serve("Atos Conjuntos - CGIBS", &["Ato Conjunto"]));
+        assert!(serve("Resoluções", &["Resolução"]));
+        assert!(!serve("Lei Complementar", &["Lei"]));
+        assert!(!serve("Comunicado Conjunto CGIBS-RFB", &["Ato Conjunto"]));
+    }
+
+    #[test]
+    fn caixa_de_entrada_nao_e_um_tema() {
         let texto = format!("{}\n[caixa_entrada]\npasta = \"Entrada\"\n", MODELOS[1].2);
         let b = EsquemaCompilado::de_texto(&texto).unwrap();
-        let s = |c: &str| b.classificar(&caminho(c)).situacao;
-        assert_eq!(s(r"Holding\Ebooks\SEBRAE - Guia.pdf"), Situacao::NoPadrao);
-        assert_eq!(s(r"Holding\LC-214-2025 - Reforma.pdf"), Situacao::NoPadrao);
-        assert_eq!(s(r"Holding\guia.pdf"), Situacao::ForaDoPadrao);
-        assert_eq!(s(r"Entrada\SEBRAE - Guia.pdf"), Situacao::ForaDoLugar);
-        assert_eq!(s("SEBRAE - Guia.pdf"), Situacao::ForaDoLugar);
+        let c = b.classificar(&caminho(r"Entrada\Guias\SEBRAE - Guia.pdf"));
+        assert_eq!((c.situacao, valor(&c, "tema")), (Situacao::ForaDoLugar, None));
+        let v = |tema: &str| -> Vec<(String, String)> {
+            [("tipo_arquivo", "MANUAL"), ("fonte", "RFB"), ("titulo", "CBS"), ("tema", tema)]
+                .map(|(a, b)| (a.to_string(), b.to_string()))
+                .to_vec()
+        };
+        let de = caminho(r"Entrada\x.pdf");
+        assert!(b.propor(&de, &v("entrada"), None).unwrap_err().contains("caixa de entrada"));
+        assert_eq!(b.propor(&de, &v("Holding"), None).unwrap().pastas, ["Holding", "Guias"]);
+    }
+
+    #[test]
+    fn detalhe_na_pasta_so_no_lugar_certo() {
+        let com = |p: &str| EsquemaCompilado::de_texto(&MODELOS[1].2.replace(r"{tema}\Guias\**", p)).map(|_| ());
+        assert!(com(r"{tema}\Guias").is_ok());
+        assert!(com(r"{assunto}\Guias").unwrap_err().contains("desconhecido"));
+        assert!(com(r"Guias\{tema}").unwrap_err().contains("primeira"));
+        assert!(com(r"{tema}\[{especie}]\Guias").unwrap_err().contains("última"));
     }
     use std::path::PathBuf;
 
@@ -1554,26 +1674,27 @@ mod testes {
     #[test]
     fn biblioteca_norma_e_outros() {
         let b = bib();
-        let c = b.classificar(&caminho(r"Normas\LC-214-2025 - Reforma Tributaria do Consumo.pdf"));
+        let c = b.classificar(&caminho(r"Reforma\Legislação\Lei Complementar\LC-214-2025 - Reforma Tributaria do Consumo.pdf"));
         assert_eq!(c.situacao, Situacao::NoPadrao, "{}", c.motivo);
         assert_eq!(valor(&c, "tipo_arquivo"), Some("NORMA"));
+        assert_eq!(valor(&c, "tema"), Some("Reforma"));
         assert_eq!(valor(&c, "especie"), Some("LC"));
         assert_eq!(valor(&c, "numero"), Some("214"));
         assert_eq!(valor(&c, "ano"), Some("2025"));
         assert_eq!(valor(&c, "titulo"), Some("Reforma Tributaria do Consumo"));
 
-        let c = b.classificar(&caminho(r"Normas\IN-RFB-2237-2024 - DCTFWeb e MIT.pdf"));
+        let c = b.classificar(&caminho(r"Reforma\Legislação\IN-RFB-2237-2024 - DCTFWeb e MIT.pdf"));
         assert_eq!(c.situacao, Situacao::NoPadrao, "{}", c.motivo);
         assert_eq!(valor(&c, "orgao"), Some("RFB"));
 
-        let c = b.classificar(&caminho(r"Normas\Resolucao-CGSN-140-2018 - Simples.pdf"));
+        let c = b.classificar(&caminho(r"Reforma\Legislação\Resolucao-CGSN-140-2018 - Simples.pdf"));
         assert_eq!(valor(&c, "especie"), Some("Resolução"));
 
         // Norma com nome de "demais materiais" não vale: a norma tem regra própria.
-        let c = b.classificar(&caminho(r"Normas\SEBRAE - Guia.pdf"));
+        let c = b.classificar(&caminho(r"Reforma\Legislação\SEBRAE - Guia.pdf"));
         assert_eq!(c.situacao, Situacao::ForaDoPadrao);
 
-        let c = b.classificar(&caminho(r"Cartilhas\SEBRAE - Guia do MEI.pdf"));
+        let c = b.classificar(&caminho(r"Reforma\Cartilhas\SEBRAE - Guia do MEI.pdf"));
         assert_eq!(c.situacao, Situacao::NoPadrao, "{}", c.motivo);
         assert_eq!(valor(&c, "fonte"), Some("SEBRAE"));
         assert_eq!(valor(&c, "tipo_arquivo"), Some("CARTILHA"));

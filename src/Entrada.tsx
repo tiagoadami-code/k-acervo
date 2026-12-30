@@ -24,11 +24,13 @@ type Caixa = {
   nome_gaveta: string | null;
   gavetas: string[];
   arquivos: ArquivoEntrada[];
+  atualizacao: string[];
 };
 type Aberto = {
   ficha: Ficha;
   gaveta: string | null;
   valores: Record<string, string>;
+  pastas: Record<string, string[]>;
   copia_de: string | null;
 };
 type Conferencia = {
@@ -38,6 +40,8 @@ type Conferencia = {
 };
 
 const TIPO = "tipo_arquivo";
+/** Opção "Novo…": um texto que não serve como nome de pasta no Windows. */
+const NOVO = "<novo>";
 const DICAS: Record<string, string> = {
   periodo: "AAAA-MM ou AAAA",
   numero: "Número",
@@ -151,6 +155,11 @@ export default function Entrada({ versao, onMudou, onHistorico }: Props) {
           <p className="vazio">Vigie uma pasta com esquema para usar a caixa de entrada.</p>
         </section>
       )}
+      {caixas
+        .filter((c) => c.atualizacao.length > 0)
+        .map((c) => (
+          <AtualizarEsquema key={c.raiz} caixa={c} onFeito={() => (carregar(), onMudou())} onErro={setErro} />
+        ))}
       {semCaixa.map((c) => (
         <DefinirCaixa key={c.raiz} caixa={c} onDefinida={() => (carregar(), onMudou())} onErro={setErro} />
       ))}
@@ -209,7 +218,7 @@ export default function Entrada({ versao, onMudou, onHistorico }: Props) {
             </div>
           </div>
           <Formulario
-            key={atual.arquivo.id}
+            key={`${atual.arquivo.id} ${atual.caixa.atualizacao.length}`}
             caixa={atual.caixa}
             arquivo={atual.arquivo}
             onArquivado={(destino) => arquivado(atual.arquivo.id, destino)}
@@ -240,6 +249,8 @@ function Formulario({ caixa, arquivo, onArquivado }: PropsForm) {
   const [destino, setDestino] = useState("");
   const [fazendo, setFazendo] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
+  /** Detalhes de pasta (ex.: Tema) em que a pessoa está digitando um nome novo. */
+  const [novos, setNovos] = useState<Record<string, boolean>>({});
   const pedido = useRef(0);
 
   useEffect(() => {
@@ -265,7 +276,7 @@ function Formulario({ caixa, arquivo, onArquivado }: PropsForm) {
           setConferencia(c);
           setDestino((d) => {
             const opcoes = c.proposta?.opcoes ?? [];
-            if (opcoes.length === 1 && !c.proposta?.escolher_pasta) return opcoes[0].caminho;
+            if (opcoes.length === 1) return opcoes[0].caminho;
             return opcoes.some((o) => o.caminho === d) ? d : "";
           });
           setEmDia(true);
@@ -279,8 +290,8 @@ function Formulario({ caixa, arquivo, onArquivado }: PropsForm) {
   const detalhe = (codigo: string) => aberto?.ficha.detalhes.find((d) => d.codigo === codigo);
   const proposta = conferencia?.proposta ?? null;
   const opcao = proposta?.opcoes.find((o) => o.caminho === destino);
-  /** Pasta nova num gabinete em que a pessoa escolhe a pasta: só com o clique no botão. */
-  const soNoBotao = !!proposta?.escolher_pasta && !!opcao?.pasta_nova;
+  /** Pasta nova num gabinete sem gavetas (ex.: tema novo): só com o clique no botão. */
+  const soNoBotao = !caixa.nome_gaveta && !!opcao?.pasta_nova;
   const pronto = emDia && !fazendo && !!opcao && !opcao.impedimento;
 
   async function arquivar(e: React.FormEvent) {
@@ -305,6 +316,39 @@ function Formulario({ caixa, arquivo, onArquivado }: PropsForm) {
   function campo(codigo: string) {
     const d = detalhe(codigo);
     const valor = valores[codigo] ?? "";
+    // Detalhe que dá nome à pasta do primeiro nível: as que existem, ou uma nova.
+    const pastas = aberto?.pastas[codigo];
+    if (d && pastas) {
+      const naLista = pastas.find((p) => p.localeCompare(valor, "pt-BR", { sensitivity: "base" }) === 0);
+      const digitando = novos[codigo] || (!!valor && !naLista);
+      return (
+        <>
+          <select
+            value={digitando ? NOVO : (naLista ?? "")}
+            onChange={(e) => {
+              const novo = e.target.value === NOVO;
+              setNovos((n) => ({ ...n, [codigo]: novo }));
+              definir(codigo, novo ? "" : e.target.value);
+            }}
+          >
+            <option value="">— escolha —</option>
+            {pastas.map((p) => (
+              <option key={p}>{p}</option>
+            ))}
+            <option value={NOVO}>Novo…</option>
+          </select>
+          {digitando && (
+            <input
+              autoFocus={novos[codigo]}
+              aria-label={`${d.nome}: nome novo`}
+              placeholder="Nome novo"
+              value={valor}
+              onChange={(e) => definir(codigo, e.target.value)}
+            />
+          )}
+        </>
+      );
+    }
     if (d && d.opcoes.length > 0 && !d.aceita_novos) {
       return (
         <select value={valor} onChange={(e) => definir(codigo, e.target.value)}>
@@ -398,12 +442,12 @@ function Formulario({ caixa, arquivo, onArquivado }: PropsForm) {
             <dd>{proposta.nome_depois}</dd>
             <dt>Pasta</dt>
             <dd>
-              {proposta.opcoes.length > 1 || proposta.escolher_pasta ? (
+              {proposta.opcoes.length > 1 ? (
                 <select aria-label="Pasta de destino" value={destino} onChange={(e) => setDestino(e.target.value)}>
                   <option value="">— escolha a pasta —</option>
                   {proposta.opcoes.map((o) => (
                     <option key={o.caminho} value={o.caminho}>
-                      {proposta.escolher_pasta && o.pasta_nova ? `Criar a pasta ${o.pasta}` : o.pasta}
+                      {o.pasta}
                     </option>
                   ))}
                 </select>
@@ -423,6 +467,44 @@ function Formulario({ caixa, arquivo, onArquivado }: PropsForm) {
         </button>
       </div>
     </form>
+  );
+}
+
+type PropsAtualizar = { caixa: Caixa; onFeito: () => void; onErro: (e: string) => void };
+
+/** O modelo do app tem pastas novas para este gabinete: mostra o que muda e pede confirmação. */
+function AtualizarEsquema({ caixa, onFeito, onErro }: PropsAtualizar) {
+  async function atualizar() {
+    const ok = await ask(
+      `Atualizar o esquema de ${caixa.gabinete}?\n\n` +
+        "• As pastas de destino mudam no arquivo k-acervo.esquema.toml (dá para desfazer no Cadastro do esquema).\n" +
+        "• Nenhum documento é movido e nenhuma pasta é criada agora.\n\n" +
+        "Se outros computadores usam este gabinete, atualize antes o K-Acervo neles.",
+      { title: "Atualizar o esquema?", kind: "warning", okLabel: "Atualizar", cancelLabel: "Cancelar" },
+    );
+    if (!ok) return;
+    try {
+      await invoke("atualizar_esquema", { raiz: caixa.raiz, mudancas: caixa.atualizacao });
+      onFeito();
+    } catch (e) {
+      onErro(String(e));
+    }
+  }
+  return (
+    <section className="cartao entrada-definir entrada-atualizar">
+      <h2>{caixa.gabinete}: há uma atualização das pastas do esquema</h2>
+      <details>
+        <summary>Ver o que muda ({caixa.atualizacao.length})</summary>
+        <ul>
+          {caixa.atualizacao.map((m) => (
+            <li key={m}>{m}</li>
+          ))}
+        </ul>
+      </details>
+      <div>
+        <button onClick={atualizar}>Atualizar o esquema…</button>
+      </div>
+    </section>
   );
 }
 

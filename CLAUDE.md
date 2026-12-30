@@ -108,7 +108,7 @@ O app é um motor genérico: o código não contém regras de contabilidade. Tud
 | Acervo | Dossiê | Facetas principais | Estrutura física | Fase |
 | --- | --- | --- | --- | --- |
 | Clientes PJ | Cliente (código + nome) | Tipo, espécie, grupo, natureza, competência, data, órgão | 00_PERMANENTE, 10_CONTABIL, 20_FISCAL, 30_DP_FOLHA, 40_BANCOS, 60_FISCO_CERTIDOES, 80_ATENDIMENTO | 1 |
-| Biblioteca técnica | — | Tipo de material, tema, espécie normativa, órgão, número/ano, situação, fonte | Rasa: uma pasta por tipo de material | 1 |
+| Biblioteca técnica | — | Tipo de material, tema, espécie normativa, órgão, número/ano, situação, fonte | Uma pasta por tema e, dentro dela, uma por tipo de material | 1 |
 | Clientes PF / IRPF | Cliente | Ano-calendário, tipo, fonte pagadora | 1-IRPF\{ANO}\declaracao e documentos, 2-CARNE LEAO… | 3 |
 | Cursos | Curso | Instituição, módulo/aula, ano | Uma pasta por curso | 3 |
 | Modelos de trabalho | — | Formato, área, finalidade | Rasa | 3 |
@@ -145,8 +145,8 @@ Resumo da norma:
 
 | Faceta | Tipo | Valores |
 | --- | --- | --- |
-| Tipo de material (define a pasta) | Lista fechada | Norma, Ebook/Livro, Manual/Guia, Cartilha, Estudo/Artigo, Apresentação, Notícia |
-| Tema | Hierárquica, múltipla | Sem lista inicial: os temas são criados conforme o uso |
+| Tipo de material (define a pasta dentro do tema) | Lista fechada | Norma, Ebook/Livro, Manual/Guia, Cartilha, Estudo/Artigo, Apresentação, Notícia, Curso/Evento, Outros |
+| Tema (define a pasta do primeiro nível) | Hierárquica, múltipla | Sem lista inicial: os temas são criados conforme o uso |
 | Espécie normativa | Lista fechada | EC, LC, Lei, Decreto, IN, Portaria, Resolução, Ato Conjunto, Nota Técnica, Solução de Consulta, PL |
 | Órgão | Cadastro | RFB, CGIBS, CGSN, CFC, CRC, JUCESP, Prefeitura de Jundiaí |
 | Número / ano | Texto / número | 214 / 2025 |
@@ -289,7 +289,7 @@ Cada fase só começa quando a anterior está em uso real. **Comece pela Fase 1 
 | Histórico das operações | No catálogo (tabela `operacao`), só no computador que fez a operação. É anotado antes de mexer no arquivo; uma operação interrompida é acertada ao abrir o app | Escolha do dono: mais simples e sem conflito de sincronização |
 | Caixa de entrada de Clientes PJ | `##01_ENTRADA_GERAL`; o local fica escrito no esquema de cada gabinete | A norma interna já prevê a pasta |
 | Caixa de entrada (Passo 11, versão 0.21.0) | Aba própria: arquivos à esquerda, campos no meio, pré-visualização à direita. A pessoa escolhe gaveta, tipo e só os detalhes que formam o nome; Enter confirma, salva a ficha, renomeia, move e passa ao próximo. Um nome que já segue a regra preenche os campos; cópia de documento já catalogado é avisada. No esquema: `[caixa_entrada]` com `pasta`; num esquema sem ela, a tela propõe e grava com confirmação. Versões anteriores à 0.21.0 não leem esse esquema: atualizar todos os computadores antes | O reconhecimento pelo conteúdo (Passo 12) vai preencher esta mesma tela |
-| Pasta escolhida pela pessoa (versão 0.22.0) | Nos gabinetes sem gavetas (Biblioteca), a pasta do tipo no esquema é só uma sugestão: ao arquivar, a pessoa escolhe entre as pastas que existem; a sugerida que ainda não existe aparece como "Criar a pasta …" e só é criada com o clique no botão (Enter não basta). Qualquer pasta vale como "No padrão", menos a raiz e a caixa de entrada, e renomear pela ficha mantém a pasta. O formato do esquema não mudou | Escolha do dono: as pastas dele são por assunto, e o app tinha criado "Manuais e guias" |
+| Pastas da Biblioteca: tema + tipo (versão 0.23.0) | O primeiro nível são os temas (detalhe Tema) e, em cada tema, há uma pasta de nome geral por tipo, igual para todos: `Legislação`, `Ebooks`, `Guias`, `Cartilhas`, `Estudos`, `Apresentações`, `Notícias`, `Cursos e Eventos` (tipo novo CURSO) e `Outros` (tipo novo OUTRO). Ao arquivar, a pessoa escolhe só o tema, ou digita um novo; pasta nova só é criada com o clique no botão. Normas vão para a subpasta da espécie se ela já existir (`Lei Complementar`, `Projetos de Lei`…), senão direto em `Legislação`. No esquema: `{detalhe}` só como primeira pasta e `[{detalhe}]` só como última, opcional. O modelo passou a `versao_esquema = 2`; um esquema na versão 1 recebe, na Caixa de entrada, a oferta de atualização, com o que muda, confirmação e desfazer. Substitui a lista de todas as pastas da versão 0.22.0 | Escolha do dono: temas novos são recorrentes, e o tipo já diz a pasta |
 | Botão "Adicionar arquivos" (versão 0.22.0) | Na caixa de entrada: copia os arquivos escolhidos para a caixa. O original fica onde está; um nome repetido ganha um número | Salvar pelo Chrome direto em `##01_ENTRADA_GERAL` não gravou o arquivo (copiar pelo Explorador funciona) |
 | Identificador da gaveta (Passo 12) | Cadastro da gaveta, com o tipo definido no esquema do gabinete (CNPJ, CPF ou outro) e mais de um valor (filiais). Fontes: lista do Calima, digitação, documento confirmado e documentos já na gaveta, sempre com confirmação. Aceitar CNPJ com letras. Sem cadastro, o app não adivinha | Cliente novo pode não ter cartão CNPJ, e o arquivo pode estar fora do padrão; serve também às gavetas de Pessoa Física |
 
