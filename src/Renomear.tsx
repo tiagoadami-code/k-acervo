@@ -4,7 +4,7 @@ import type { Ficha } from "./Ficha";
 import { Icone } from "./Icones";
 
 type Opcao = { caminho: string; pasta: string; pasta_nova: boolean; impedimento: string | null };
-type Proposta = {
+export type Proposta = {
   caminho_antes: string;
   nome_antes: string;
   pasta_antes: string;

@@ -706,6 +706,37 @@ pub fn salvar(
     Ok(mudancas)
 }
 
+/// Escreve no esquema a pasta da caixa de entrada, guardando a versão anterior para desfazer.
+pub fn salvar_caixa_entrada(raiz: &Path, copias: &Path, pasta: &str) -> Result<(), String> {
+    crate::esquema::conferir_pasta_entrada(pasta)?;
+    let texto = ler_arquivo(raiz)?;
+    let novo = com_caixa_entrada(&texto, pasta)?;
+    if novo == texto {
+        return Ok(());
+    }
+    guardar_copia(raiz, copias, &texto, ".toml")?;
+    std::fs::write(raiz.join(ARQUIVO_ESQUEMA), novo)
+        .map_err(|e| format!("Não foi possível gravar {ARQUIVO_ESQUEMA}: {e}"))
+}
+
+fn com_caixa_entrada(texto: &str, pasta: &str) -> Result<String, String> {
+    let atualizado = crate::nomes_antigos::atualizar(texto)?;
+    let mut doc: DocumentMut =
+        atualizado.parse().map_err(|e| format!("Erro no arquivo de esquema: {e}"))?;
+    match doc.get_mut("caixa_entrada").and_then(Item::as_table_mut) {
+        Some(t) => definir(t, "pasta", Some(pasta.into())),
+        None => {
+            let mut t = Table::new();
+            t.insert("pasta", toml_edit::value(pasta));
+            t.decor_mut().set_prefix("\n# Caixa de entrada: onde chegam os arquivos ainda não arquivados.\n");
+            doc.insert("caixa_entrada", Item::Table(t));
+        }
+    }
+    let novo = doc.to_string();
+    EsquemaCompilado::de_texto(&novo)?;
+    Ok(novo)
+}
+
 /// Volta o esquema para a cópia anterior mais recente. O texto atual também é guardado.
 pub fn desfazer(raiz: &Path, copias: &Path) -> Result<(), String> {
     let Some(copia) = copias_da_pasta(raiz, copias).into_iter().next() else {

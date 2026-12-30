@@ -125,7 +125,12 @@ mod testes {
 
     #[test]
     fn modelos_antigos_viram_os_atuais() {
-        for (antigo, atual) in [(PJ, MODELOS[0].2), (BIBLIOTECA, MODELOS[1].2)] {
+        // A caixa de entrada entrou no modelo depois da troca de nomes (versão 0.21.0).
+        let caixa = "[caixa_entrada]                      # onde chegam os arquivos ainda não arquivados\n\
+                     pasta = \"##01_ENTRADA_GERAL\"\n\n";
+        let pj = MODELOS[0].2.replace("\r\n", "\n");
+        assert!(pj.contains(caixa));
+        for (antigo, atual) in [(PJ, pj.replace(caixa, "").as_str()), (BIBLIOTECA, MODELOS[1].2)] {
             let novo = atualizar(antigo).unwrap();
             // Linha por linha, só os comentários com os nomes antigos podem ser diferentes.
             assert_eq!(sem_comentarios(&novo), sem_comentarios(atual));

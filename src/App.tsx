@@ -4,6 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import { ask, message, open } from "@tauri-apps/plugin-dialog";
 import TelaCadastro from "./Cadastro";
 import TelaFicha from "./Ficha";
+import Entrada from "./Entrada";
 import Historico from "./Historico";
 import TelaBusca, { type BuscaRef } from "./Busca";
 import Atualizacao from "./Atualizacao";
@@ -136,7 +137,7 @@ function App() {
   const [cadastroDe, setCadastroDe] = useState<string | null>(null);
   const [fichaDe, setFichaDe] = useState<number | null>(null);
   const [buscaAberta, setBuscaAberta] = useState(false);
-  const [tela, setTela] = useState<"navegar" | "pastas" | "historico">("navegar");
+  const [tela, setTela] = useState<"navegar" | "entrada" | "pastas" | "historico">("navegar");
   const [destino, setDestino] = useState<Destino | null>(null);
   // Visão aberta na busca para editar; e um contador que muda quando as visões mudam.
   const [visaoNaBusca, setVisaoNaBusca] = useState<Visao | null>(null);
@@ -389,6 +390,9 @@ function App() {
           <button className={tela === "navegar" ? "ativa" : ""} onClick={() => setTela("navegar")}>
             Navegar
           </button>
+          <button className={tela === "entrada" ? "ativa" : ""} onClick={() => setTela("entrada")}>
+            Caixa de entrada
+          </button>
           <button className={tela === "pastas" ? "ativa" : ""} onClick={() => setTela("pastas")}>
             Pastas vigiadas
           </button>
@@ -414,7 +418,7 @@ function App() {
         <Atualizacao versao={versao} />
       </header>
 
-      <main className={`conteudo ${tela === "navegar" ? "navegar" : ""}`}>
+      <main className={`conteudo ${tela === "navegar" || tela === "entrada" ? "navegar" : ""}`}>
         {buscaAberta && (
           <TelaBusca
             ref={busca}
@@ -454,6 +458,17 @@ function App() {
           </>
         )}
 
+        {tela === "entrada" && (
+          <Entrada
+            versao={versaoCatalogo}
+            onMudou={() => {
+              setVersaoCatalogo((v) => v + 1);
+              atualizarListas();
+            }}
+            onHistorico={() => setTela("historico")}
+          />
+        )}
+
         {tela === "historico" && (
           <Historico
             versao={versaoCatalogo}
@@ -476,7 +491,7 @@ function App() {
           </div>
           <p className="aviso">
             O app só lê os arquivos destas pastas. Um documento só é renomeado ou movido pela ficha
-            dele, <strong>com a sua confirmação</strong>, e nenhum é apagado. Mudanças nas pastas
+            dele ou pela Caixa de entrada, <strong>com a sua confirmação</strong>, e nenhum é apagado. Mudanças nas pastas
             vigiadas entram no catálogo sozinhas, poucos segundos depois.
           </p>
           {info && <LinhaConteudo info={info} lendo={lendo} />}

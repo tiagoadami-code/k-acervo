@@ -2452,3 +2452,116 @@ code {
 .tabela-historico .caminho.depois {
   color: var(--texto);
 }
+
+/* Caixa de entrada */
+.entrada-areas {
+  grid-template-columns: minmax(190px, 1fr) minmax(270px, 1.2fr) minmax(280px, 2.4fr);
+  gap: 8px;
+}
+
+.entrada-form {
+  overflow: hidden;
+}
+
+.entrada-campos {
+  flex: 1;
+  overflow: auto;
+  padding: 4px 10px 10px;
+}
+
+.entrada-campos label {
+  display: block;
+  margin-bottom: 8px;
+}
+
+.entrada-campos label > span {
+  display: block;
+  margin-bottom: 2px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.entrada-campos label small {
+  font-weight: 400;
+  color: var(--texto-2);
+}
+
+.entrada-campos :is(input, select),
+.entrada-proposta select {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.entrada-copia {
+  margin: 0 0 8px;
+  color: var(--aviso);
+}
+
+.entrada-proposta {
+  flex: none;
+  max-height: 55%;
+  overflow: auto;
+  padding: 10px;
+  border-top: 1px solid var(--borda);
+  background: var(--destaque-suave);
+}
+
+.entrada-proposta dl {
+  margin: 0 0 8px;
+}
+
+.entrada-proposta dt {
+  font-size: 11.5px;
+  color: var(--texto-2);
+}
+
+.entrada-proposta dd {
+  margin: 0 0 6px;
+  font-weight: 600;
+  color: var(--destaque-forte);
+  overflow-wrap: anywhere;
+}
+
+.entrada-proposta > p {
+  margin: 0 0 8px;
+}
+
+.entrada-proposta > button {
+  width: 100%;
+  justify-content: center;
+}
+
+.entrada-feito {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 5px 10px;
+  color: var(--ok);
+  background: var(--ok-claro);
+  border-radius: var(--raio);
+}
+
+.entrada-feito .caminho {
+  flex: 1;
+}
+
+.entrada-aviso {
+  margin: 0;
+  cursor: pointer;
+}
+
+.entrada-definir {
+  flex: none;
+}
+
+.entrada-definir > div {
+  display: flex;
+  gap: 8px;
+}
+
+.entrada-definir input {
+  flex: 1;
+  max-width: 420px;
+}

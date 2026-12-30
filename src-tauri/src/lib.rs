@@ -4,6 +4,7 @@ mod busca;
 mod cadastro;
 mod catalogo;
 mod conteudo;
+mod entrada;
 mod esquema;
 mod ficha;
 mod gabinete;
@@ -394,7 +395,7 @@ fn propor_arquivo(
 ) -> Result<operacao::PropostaArquivo, String> {
     let conn = estado.conn.lock().map_err(|e| e.to_string())?;
     let (raiz, esquema) = esquema_do_documento(&estado, &conn, documento_id)?;
-    operacao::propor(&conn, documento_id, &raiz, &esquema)
+    operacao::propor(&conn, documento_id, &raiz, &esquema, None, &[])
 }
 
 /// Renomeia e move o documento. A tela só chama depois da confirmação da pessoa, com os
@@ -408,12 +409,80 @@ fn renomear_e_mover(
 ) -> Result<ficha::Ficha, String> {
     let mut conn = estado.conn.lock().map_err(|e| e.to_string())?;
     let (raiz, esquema) = esquema_do_documento(&estado, &conn, documento_id)?;
-    operacao::executar(&mut conn, documento_id, &raiz, &esquema, &caminho_antes, &destino)?;
+    operacao::executar(&mut conn, documento_id, &raiz, &esquema, None, &caminho_antes, &destino)?;
     let estado_esquema = estado.esquemas.obter(&raiz);
     // O arquivo já mudou: uma falha aqui não pode parecer que nada foi feito. A ficha é refeita
     // na próxima varredura.
     let _ = gabinete::atualizar_fichas(&mut conn, &raiz, &estado_esquema, Some(&[documento_id]));
     ficha::montar(&conn, documento_id, &esquema)
+}
+
+/// A caixa de entrada de cada gabinete, com os arquivos que esperam ser arquivados.
+#[tauri::command(async)]
+fn listar_entradas(estado: State<'_, Estado>) -> Result<Vec<entrada::Caixa>, String> {
+    let conn = estado.conn.lock().map_err(|e| e.to_string())?;
+    let mut caixas = Vec::new();
+    for pasta in catalogo::pastas_vigiadas(&conn).map_err(|e| e.to_string())? {
+        let raiz = PathBuf::from(pasta);
+        if let gabinete::EstadoEsquema::Carregado(e) = estado.esquemas.obter(&raiz) {
+            caixas.push(entrada::caixa(&conn, &raiz, &e)?);
+        }
+    }
+    Ok(caixas)
+}
+
+/// Escreve no esquema do gabinete qual é a pasta da caixa de entrada e a cria, se faltar (a
+/// tela pede confirmação antes).
+#[tauri::command(async)]
+fn definir_caixa_entrada(estado: State<'_, Estado>, raiz: String, pasta: String) -> Result<(), String> {
+    {
+        let conn = estado.conn.lock().map_err(|e| e.to_string())?;
+        conferir_pasta_vigiada(&conn, &raiz)?;
+    }
+    let base = std::path::Path::new(&raiz);
+    if let gabinete::EstadoEsquema::Carregado(e) = estado.esquemas.obter(base) {
+        entrada::conferir_local(&e, &pasta)?;
+    }
+    cadastro::salvar_caixa_entrada(base, &pasta_copias(&estado), &pasta)?;
+    let completa = entrada::juntar(base, &pasta);
+    std::fs::create_dir_all(&completa)
+        .map_err(|e| format!("Não foi possível criar a pasta {}: {e}", completa.display()))?;
+    reler_esquema(estado, raiz)
+}
+
+/// Abre um arquivo da caixa de entrada: os campos da ficha e o que o nome já diz.
+#[tauri::command(async)]
+fn abrir_entrada(estado: State<'_, Estado>, documento_id: i64) -> Result<entrada::Aberto, String> {
+    let conn = estado.conn.lock().map_err(|e| e.to_string())?;
+    let (raiz, esquema) = esquema_do_documento(&estado, &conn, documento_id)?;
+    entrada::abrir(&conn, documento_id, &raiz, &esquema)
+}
+
+/// Nome e pasta para os valores digitados na caixa de entrada. Só mostra: nada é gravado.
+#[tauri::command(async)]
+fn conferir_entrada(
+    estado: State<'_, Estado>,
+    documento_id: i64,
+    escolha: entrada::Escolha,
+) -> Result<entrada::Conferencia, String> {
+    let conn = estado.conn.lock().map_err(|e| e.to_string())?;
+    let (raiz, esquema) = esquema_do_documento(&estado, &conn, documento_id)?;
+    entrada::conferir(&conn, documento_id, &raiz, &esquema, &escolha)
+}
+
+/// Arquiva: salva a ficha, renomeia e move. A tela só chama depois da confirmação da pessoa.
+#[tauri::command(async)]
+fn arquivar_entrada(
+    estado: State<'_, Estado>,
+    documento_id: i64,
+    escolha: entrada::Escolha,
+    caminho_antes: String,
+    destino: String,
+) -> Result<(), String> {
+    let mut conn = estado.conn.lock().map_err(|e| e.to_string())?;
+    let raiz = raiz_do_documento(&conn, documento_id)?;
+    let estado_esquema = estado.esquemas.obter(&raiz);
+    entrada::arquivar(&mut conn, documento_id, &raiz, &estado_esquema, &escolha, &caminho_antes, &destino)
 }
 
 /// Histórico das operações com arquivos, da mais recente para a mais antiga.
@@ -848,6 +917,11 @@ pub fn run() {
             ler_ficha,
             salvar_ficha,
             propor_arquivo,
+            listar_entradas,
+            definir_caixa_entrada,
+            abrir_entrada,
+            conferir_entrada,
+            arquivar_entrada,
             renomear_e_mover,
             listar_operacoes,
             desfazer_operacao

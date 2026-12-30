@@ -38,6 +38,7 @@ pub const MODELOS: &[(&str, &str, &str)] = &[
 pub struct Esquema {
     pub gabinete: Gabinete,
     pub gaveta: Option<ConfigGaveta>,
+    pub caixa_entrada: Option<CaixaEntrada>,
     #[serde(default)]
     pub modelo_pastas: ModeloPastas,
     #[serde(default, rename = "detalhe")]
@@ -75,6 +76,13 @@ pub struct ConfigGaveta {
     pub digitos_codigo: Option<usize>,
     /// Prefixo das gavetas especiais (ex.: "##").
     pub especiais: Option<String>,
+}
+
+/// Pasta (a partir da raiz do gabinete) onde chegam os arquivos ainda não arquivados.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CaixaEntrada {
+    pub pasta: String,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -571,9 +579,20 @@ impl EsquemaCompilado {
     /// Nome e pasta que o documento deve ter, segundo a ficha (`valores`: detalhe e valor, já
     /// com os manuais no lugar dos automáticos). É a regra de nome lida no sentido direto.
     /// O nome proposto é sempre conferido: precisa ser lido de volta por `classificar`.
-    pub fn propor(&self, relativo: &Path, valores: &[(String, String)]) -> Result<Proposta, String> {
+    /// `gaveta_nova`: gaveta escolhida para um documento que ainda está na caixa de entrada.
+    pub fn propor(
+        &self,
+        relativo: &Path,
+        valores: &[(String, String)],
+        gaveta_nova: Option<&str>,
+    ) -> Result<Proposta, String> {
+        if let Some(g) = gaveta_nova {
+            if self.tipo_pasta_gaveta(g) != "gaveta" {
+                return Err(format!("\"{g}\" não é uma gaveta deste gabinete."));
+            }
+        }
         let atual = self.classificar(relativo);
-        if atual.situacao == Situacao::Excecao {
+        if gaveta_nova.is_none() && atual.situacao == Situacao::Excecao {
             return Err(format!("Este arquivo não se renomeia pelo app: {}.", atual.motivo));
         }
         let mut pastas: Vec<String> = relativo
@@ -581,10 +600,14 @@ impl EsquemaCompilado {
             .map(|c| c.as_os_str().to_string_lossy().into_owned())
             .collect();
         let arquivo = pastas.pop().ok_or("Caminho vazio")?;
-        let gaveta = self.esquema.gaveta.is_some().then(|| pastas.remove(0));
-        let codigo_gaveta = gaveta
-            .as_deref()
-            .and_then(|g| self.gaveta_re.as_ref()?.captures(g)?.name("codigo").map(|m| m.as_str().to_string()));
+        let gaveta = match gaveta_nova {
+            Some(g) => {
+                pastas.clear();
+                Some(g.to_string())
+            }
+            None => self.esquema.gaveta.is_some().then(|| pastas.remove(0)),
+        };
+        let codigo_gaveta = gaveta.as_deref().and_then(|g| self.codigo_gaveta(g));
 
         let valor = |d: &str| valores.iter().find(|(f, _)| f == d).map(|(_, v)| v.as_str());
         let tipo = valor(DETALHE_TIPO)
@@ -620,16 +643,10 @@ impl EsquemaCompilado {
         };
 
         // Nome: a primeira regra que serve ao tipo e tem todos os detalhes preenchidos.
-        let regra_propria = self
-            .esquema
-            .regras
-            .iter()
-            .any(|r| r.quando.get(DETALHE_TIPO).is_some_and(|c| c == &tipo.codigo));
         let mut faltas: Option<Vec<String>> = None;
         let mut base: Option<String> = None;
-        for r in &self.esquema.regras {
-            let propria = r.quando.get(DETALHE_TIPO).is_some_and(|c| c == &tipo.codigo);
-            if regra_propria && !propria || !r.quando.iter().all(|(f, v)| tem_valor(valores, f, v)) {
+        for r in self.regras_do_tipo(&tipo.codigo) {
+            if !r.quando.iter().all(|(f, v)| tem_valor(valores, f, v)) {
                 continue;
             }
             match preencher_padrao(&r.padrao, &campo) {
@@ -718,6 +735,107 @@ impl EsquemaCompilado {
             ));
         }
         Ok(Proposta { nome, gaveta, pastas: destino_pastas })
+    }
+
+    /// Regras de nome que valem para o tipo: a própria dele ou, sem ela, as gerais.
+    fn regras_do_tipo(&self, tipo: &str) -> Vec<&RegraNome> {
+        let do_tipo = |r: &&RegraNome| r.quando.get(DETALHE_TIPO).is_some_and(|c| c == tipo);
+        let proprias: Vec<&RegraNome> = self.esquema.regras.iter().filter(do_tipo).collect();
+        if !proprias.is_empty() {
+            return proprias;
+        }
+        self.esquema.regras.iter().filter(|r| !r.quando.contains_key(DETALHE_TIPO)).collect()
+    }
+
+    /// Detalhes que decidem o nome e a pasta de um tipo de arquivo, na ordem do esquema, e se
+    /// cada um é obrigatório.
+    pub fn campos_do_tipo(&self, tipo: &str) -> Vec<(String, bool)> {
+        let Some(t) = self.tipo(tipo) else { return Vec::new() };
+        let mut campos: BTreeMap<String, bool> = BTreeMap::new();
+        let mut anotar = |c: &str, obrigatorio: bool| {
+            let o = campos.entry(c.to_string()).or_default();
+            *o = *o || obrigatorio;
+        };
+        for r in self.regras_do_tipo(tipo) {
+            let mut opcional = 0usize;
+            let mut resto = r.padrao.as_str();
+            while let Some(c) = resto.chars().next() {
+                resto = &resto[c.len_utf8()..];
+                match c {
+                    '[' => opcional += 1,
+                    ']' => opcional = opcional.saturating_sub(1),
+                    '{' => {
+                        let (dentro, depois) = resto.split_once('}').unwrap_or((resto, ""));
+                        resto = depois;
+                        let codigo = dentro.split(':').next().unwrap_or_default().trim();
+                        let codigo = match codigo {
+                            REFERENCIA => t.data_que_vale.as_deref().unwrap_or("competencia"),
+                            outro => outro,
+                        };
+                        if codigo != DETALHE_GAVETA && codigo != DETALHE_TIPO {
+                            anotar(codigo, opcional == 0);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        // Tipo com mais de um destino: os detalhes que separam um do outro.
+        let lista = destinos(t);
+        if lista.len() > 1 {
+            for d in lista.iter().flat_map(|d| d.quando.keys().chain(d.fixos.keys())) {
+                if !t.fixos.contains_key(d) {
+                    anotar(d, true);
+                }
+            }
+        }
+        self.esquema
+            .detalhes
+            .iter()
+            .filter_map(|d| campos.get(&d.codigo).map(|o| (d.codigo.clone(), *o)))
+            .collect()
+    }
+
+    /// Lê um nome de arquivo que já segue a regra de nome (ex.: baixado com o nome certo).
+    /// Devolve o código da gaveta, se o nome tiver, e os valores.
+    pub fn ler_nome(&self, arquivo: &str) -> Option<(Option<String>, Vec<(String, String)>)> {
+        let base = Path::new(arquivo).file_stem()?.to_string_lossy().into_owned();
+        for regra in &self.regras {
+            let cfg = &self.esquema.regras[regra.indice];
+            let Some(cap) = regra.re.captures(&base) else { continue };
+            let lido = |detalhe: &str| {
+                let (grupo, _) = regra.campos.iter().find(|(_, d)| d == detalhe)?;
+                cap.name(grupo).map(|m| self.canonico(detalhe, m.as_str()))
+            };
+            // Sem o tipo no nome, a regra é ampla demais para se confiar nela.
+            let Some(tipo) = lido(DETALHE_TIPO).or_else(|| cfg.quando.get(DETALHE_TIPO).cloned()) else {
+                continue;
+            };
+            if !self.regras_do_tipo(&tipo).iter().any(|r| r.padrao == cfg.padrao) {
+                continue;
+            }
+            let data = self.tipo(&tipo).and_then(|t| t.data_que_vale.clone());
+            let mut valores = vec![(DETALHE_TIPO.to_string(), tipo)];
+            for (_, detalhe) in &regra.campos {
+                if detalhe == DETALHE_GAVETA || detalhe == DETALHE_TIPO {
+                    continue;
+                }
+                if let Some(v) = lido(detalhe) {
+                    let codigo = match detalhe.as_str() {
+                        REFERENCIA => data.clone().unwrap_or("competencia".into()),
+                        outro => outro.to_string(),
+                    };
+                    valores.push((codigo, v));
+                }
+            }
+            return Some((lido(DETALHE_GAVETA), valores));
+        }
+        None
+    }
+
+    /// Código da gaveta (ex.: "0123") lido do nome da pasta dela.
+    pub fn codigo_gaveta(&self, pasta: &str) -> Option<String> {
+        self.gaveta_re.as_ref()?.captures(pasta)?.name("codigo").map(|m| m.as_str().to_string())
     }
 
     /// Escreve o valor como está na lista do esquema (maiúsculas e acentos), se estiver nela.
@@ -838,6 +956,11 @@ fn validar(e: &Esquema, erros: &mut Vec<String>) {
             erros.push(format!("Abreviação vazia: \"{sigla}\" = \"{significado}\""));
         }
     }
+    if let Some(c) = &e.caixa_entrada {
+        if let Err(m) = conferir_pasta_entrada(&c.pasta) {
+            erros.push(m);
+        }
+    }
     let mut codigos: HashSet<&str> = HashSet::new();
     for f in &e.detalhes {
         if f.codigo == DETALHE_GAVETA || f.codigo == DETALHE_TIPO || f.codigo == REFERENCIA {
@@ -896,6 +1019,20 @@ fn validar(e: &Esquema, erros: &mut Vec<String>) {
             }
         }
     }
+}
+
+/// A caixa de entrada é uma pasta dentro do gabinete, com nome que o Windows aceita.
+pub fn conferir_pasta_entrada(pasta: &str) -> Result<(), String> {
+    let partes: Vec<&str> = pasta.split(['\\', '/']).collect();
+    let ruim = |p: &&str| {
+        p.trim().is_empty() || p.trim() != *p || p.ends_with('.') || p.contains(['<', '>', ':', '"', '|', '?', '*'])
+    };
+    if partes.iter().any(ruim) {
+        return Err(format!(
+            "Caixa de entrada: \"{pasta}\" não serve. Use o nome de uma pasta dentro do gabinete."
+        ));
+    }
+    Ok(())
 }
 
 // ------------------------------------------------------------------------------------------
@@ -1129,7 +1266,57 @@ mod testes {
         let valores: Vec<(String, String)> =
             valores.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
         let relativo: std::path::PathBuf = relativo.split('/').collect();
-        e.propor(&relativo, &valores).map(|p| (p.pastas.join("/"), p.nome))
+        e.propor(&relativo, &valores, None).map(|p| (p.pastas.join("/"), p.nome))
+    }
+
+    #[test]
+    fn campos_que_decidem_o_nome() {
+        let e = EsquemaCompilado::de_texto(MODELOS[0].2).unwrap();
+        let campos = |t: &str| {
+            e.campos_do_tipo(t)
+                .into_iter()
+                .map(|(c, o)| if o { format!("{c}*") } else { c })
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        assert_eq!(campos("DAS"), "competencia* documento* anotacoes versao");
+        assert_eq!(campos("CNPJ"), "data* documento* anotacoes versao");
+        assert_eq!(campos("ESOCIAL"), "natureza* competencia* documento* anotacoes versao");
+        assert_eq!(campos("CERTIFICADO-A1"), "validade*");
+        assert_eq!(campos("NAO-EXISTE"), "");
+    }
+
+    #[test]
+    fn le_um_nome_que_ja_segue_a_regra() {
+        let e = EsquemaCompilado::de_texto(MODELOS[0].2).unwrap();
+        let ler = |n: &str| {
+            e.ler_nome(n).map(|(g, v)| {
+                let v: Vec<String> = v.iter().map(|(d, v)| format!("{d}={v}")).collect();
+                (g.unwrap_or_default(), v.join(" "))
+            })
+        };
+        assert_eq!(
+            ler("2026-11_0123_das_guia_v2.pdf"),
+            Some(("0123".into(), "tipo_arquivo=DAS competencia=2026-11 documento=GUIA versao=2".into()))
+        );
+        assert_eq!(ler("2026-11_0123_CNPJ_RECEB.pdf").unwrap().1, "tipo_arquivo=CNPJ data=2026-11 documento=RECEB");
+        assert_eq!(
+            ler("0123_CERTIFICADO-A1_VAL-2027-05.pfx").unwrap().1,
+            "tipo_arquivo=CERTIFICADO-A1 validade=2027-05"
+        );
+        assert_eq!(ler("guia baixada.pdf"), None);
+        let b = EsquemaCompilado::de_texto(MODELOS[1].2).unwrap();
+        assert!(b.ler_nome("Nota - qualquer coisa.pdf").is_none(), "a regra geral não diz o tipo");
+    }
+
+    #[test]
+    fn caixa_de_entrada_so_dentro_do_gabinete() {
+        for ok in ["##01_ENTRADA_GERAL", r"Entrada\Digitalizados"] {
+            assert!(conferir_pasta_entrada(ok).is_ok(), "{ok}");
+        }
+        for ruim in ["", "..", r"..\X", r"C:\X", r"\X", "a/*", " X"] {
+            assert!(conferir_pasta_entrada(ruim).is_err(), "{ruim}");
+        }
     }
 
     #[test]

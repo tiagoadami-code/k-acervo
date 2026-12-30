@@ -54,12 +54,16 @@ fn erro_bd(e: rusqlite::Error) -> String {
     format!("Erro no catálogo: {e}")
 }
 
-/// Nome e pasta que o documento deve ter, segundo a ficha salva.
+/// Nome e pasta que o documento deve ter, segundo a ficha salva. Na caixa de entrada, a pessoa
+/// escolhe também a `gaveta`, e `digitados` são os valores da tela, ainda não salvos (um valor
+/// vazio tira o que estava na ficha).
 pub fn propor(
     conn: &Connection,
     id: i64,
     raiz: &Path,
     esquema: &EsquemaCompilado,
+    gaveta: Option<&str>,
+    digitados: &[(String, String)],
 ) -> Result<PropostaArquivo, String> {
     let caminho_antes: String = conn
         .query_row("SELECT caminho FROM documento WHERE id = ?1", [id], |l| l.get(0))
@@ -70,19 +74,25 @@ pub fn propor(
     }
     let relativo =
         atual.strip_prefix(raiz).map_err(|_| "O documento não está na pasta do gabinete.")?;
-    let valores: Vec<(String, String)> = {
+    let da_ficha: Vec<(String, String)> = {
         let mut st = conn
             .prepare("SELECT detalhe, valor FROM ficha WHERE documento_id = ?1 ORDER BY origem = 'manual' DESC, rowid")
             .map_err(erro_bd)?;
         let linhas = st.query_map([id], |l| Ok((l.get(0)?, l.get(1)?))).map_err(erro_bd)?;
         linhas.collect::<rusqlite::Result<_>>().map_err(erro_bd)?
     };
-    let p = esquema.propor(relativo, &valores)?;
+    let mut valores: Vec<(String, String)> =
+        digitados.iter().filter(|(_, v)| !v.trim().is_empty()).cloned().collect();
+    valores.extend(da_ficha.into_iter().filter(|(d, _)| !digitados.iter().any(|(x, _)| x == d)));
+    let p = esquema.propor(relativo, &valores, gaveta)?;
 
     let base = match &p.gaveta {
         Some(g) => raiz.join(g),
         None => raiz.to_path_buf(),
     };
+    if !base.is_dir() {
+        return Err(format!("A pasta não existe: {}", base.display()));
+    }
     let pastas = pastas_no_disco(base, &p.pastas);
     if pastas.is_empty() {
         return Err(format!(
@@ -151,10 +161,11 @@ pub fn executar(
     id: i64,
     raiz: &Path,
     esquema: &EsquemaCompilado,
+    gaveta: Option<&str>,
     caminho_antes: &str,
     destino: &str,
 ) -> Result<i64, String> {
-    let p = propor(conn, id, raiz, esquema)?;
+    let p = propor(conn, id, raiz, esquema, gaveta, &[])?;
     let opcao = p.opcoes.iter().find(|o| o.caminho == destino);
     let (true, Some(opcao)) = (p.caminho_antes == caminho_antes, opcao) else {
         return Err("O documento ou a ficha mudou depois da confirmação. Confira a proposta de novo.".into());
@@ -446,12 +457,12 @@ mod testes {
             ficha::salvar(&mut self.conn, id, &self.raiz, &self.estado, &a).unwrap();
         }
         fn propor(&self, id: i64) -> Result<PropostaArquivo, String> {
-            propor(&self.conn, id, &self.raiz, &self.esquema())
+            propor(&self.conn, id, &self.raiz, &self.esquema(), None, &[])
         }
         fn executar(&mut self, id: i64) -> Result<i64, String> {
             let p = self.propor(id)?;
             let e = self.esquema();
-            executar(&mut self.conn, id, &self.raiz, &e, &p.caminho_antes, &p.opcoes[0].caminho)
+            executar(&mut self.conn, id, &self.raiz, &e, None, &p.caminho_antes, &p.opcoes[0].caminho)
         }
     }
 
@@ -528,7 +539,7 @@ mod testes {
         let p = t.propor(id).unwrap();
         t.preencher(id, &[("competencia", "2026-12")]);
         let e = t.esquema();
-        let r = executar(&mut t.conn, id, &t.raiz, &e, &p.caminho_antes, &p.opcoes[0].caminho);
+        let r = executar(&mut t.conn, id, &t.raiz, &e, None, &p.caminho_antes, &p.opcoes[0].caminho);
         assert!(r.unwrap_err().contains("mudou"));
         assert!(t.caminho(ORIGEM).exists());
     }

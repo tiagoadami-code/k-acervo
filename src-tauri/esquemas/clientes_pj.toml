@@ -21,6 +21,9 @@ padrao_pasta = "{codigo} - {nome}"   # ex.: 0123 - EMPRESA EXEMPLO
 digitos_codigo = 4                   # código do cliente no Calima
 especiais = "##"                     # ##00_MODELOS, ##01_ENTRADA_GERAL...: fora do painel
 
+[caixa_entrada]                      # onde chegam os arquivos ainda não arquivados
+pasta = "##01_ENTRADA_GERAL"
+
 [modelo_pastas]                      # árvore de "0000 - MODELO CLIENTE" (criada na Fase 2)
 pastas = [
   '00_PERMANENTE\01_CADASTRO',
