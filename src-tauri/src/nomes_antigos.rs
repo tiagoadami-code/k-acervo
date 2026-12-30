@@ -28,6 +28,16 @@ pub fn atualizar(texto: &str) -> Result<Cow<'_, str>, String> {
     }
 
     for f in tabelas(&mut doc, "faceta") {
+        // Os dois detalhes de Clientes PJ que se confundiam com os nomes novos também mudam na
+        // tela, se a pessoa não escolheu outro nome para eles.
+        let nome = match f.get("codigo").and_then(Item::as_str) {
+            Some("tipo_arquivo") => Some(("Tipo do arquivo", "Documento")),
+            Some("detalhe") => Some(("Detalhe", "Anotações")),
+            _ => None,
+        };
+        if let Some((antigo, atual)) = nome {
+            trocar_texto(f, "nome", |n| if n == antigo { atual } else { n }.to_string());
+        }
         trocar_texto(f, "codigo", |c| codigo_atual(c).to_string());
     }
     for t in tabelas(&mut doc, "tipo_documento") {
@@ -139,6 +149,22 @@ mod testes {
         let r = antigo.classificar(Path::new("0123 - X/20_FISCAL/2026/2026-11/2026-11_0123_DAS_GUIA.pdf"));
         assert_eq!(r.situacao, Situacao::NoPadrao);
         assert!(r.valores.contains(&("documento".into(), "GUIA".into())));
+    }
+
+    #[test]
+    fn nomes_de_exibicao_mudam_so_se_forem_os_originais() {
+        let esquema = |a: &str, b: &str| {
+            format!(
+                "[acervo]\n[[faceta]]\ncodigo = \"tipo_arquivo\"\nnome = \"{a}\" # nota\n\
+                 [[faceta]]\ncodigo = \"detalhe\"\nnome = \"{b}\"\n"
+            )
+        };
+        let t = esquema("Tipo do arquivo", "Detalhe");
+        let novo = atualizar(&t).unwrap();
+        assert!(novo.contains("nome = \"Documento\" # nota") && novo.contains("nome = \"Anotações\""), "{novo}");
+        let t = esquema("Etapa", "Conta");
+        let novo = atualizar(&t).unwrap();
+        assert!(novo.contains("nome = \"Etapa\"") && novo.contains("nome = \"Conta\""), "{novo}");
     }
 
     #[test]
