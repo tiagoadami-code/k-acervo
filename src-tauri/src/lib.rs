@@ -450,6 +450,24 @@ fn definir_caixa_entrada(estado: State<'_, Estado>, raiz: String, pasta: String)
     reler_esquema(estado, raiz)
 }
 
+/// Copia para a caixa de entrada os arquivos escolhidos pela pessoa. Os originais ficam onde estão.
+#[tauri::command(async)]
+fn adicionar_entrada(
+    estado: State<'_, Estado>,
+    raiz: String,
+    arquivos: Vec<String>,
+) -> Result<entrada::Adicao, String> {
+    {
+        let conn = estado.conn.lock().map_err(|e| e.to_string())?;
+        conferir_pasta_vigiada(&conn, &raiz)?;
+    }
+    let raiz = PathBuf::from(raiz);
+    match estado.esquemas.obter(&raiz) {
+        gabinete::EstadoEsquema::Carregado(e) => entrada::adicionar(&raiz, &e, &arquivos),
+        _ => Err("O gabinete não tem esquema válido.".into()),
+    }
+}
+
 /// Abre um arquivo da caixa de entrada: os campos da ficha e o que o nome já diz.
 #[tauri::command(async)]
 fn abrir_entrada(estado: State<'_, Estado>, documento_id: i64) -> Result<entrada::Aberto, String> {
@@ -919,6 +937,7 @@ pub fn run() {
             propor_arquivo,
             listar_entradas,
             definir_caixa_entrada,
+            adicionar_entrada,
             abrir_entrada,
             conferir_entrada,
             arquivar_entrada,

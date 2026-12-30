@@ -10,6 +10,7 @@ export type Proposta = {
   pasta_antes: string;
   nome_depois: string;
   opcoes: Opcao[];
+  escolher_pasta: boolean;
   sem_mudanca: boolean;
 };
 
@@ -26,7 +27,7 @@ export default function Renomear({ documentoId, onFechar, onFeito }: Props) {
     invoke<Proposta>("propor_arquivo", { documentoId })
       .then((p) => {
         setProposta(p);
-        if (p.opcoes.length === 1) setEscolhida(p.opcoes[0].caminho);
+        if (p.opcoes.length === 1 && !p.escolher_pasta) setEscolhida(p.opcoes[0].caminho);
       })
       .catch((e) => setErro(String(e)));
   }, [documentoId]);
@@ -79,7 +80,7 @@ export default function Renomear({ documentoId, onFechar, onFeito }: Props) {
               <th>Pasta</th>
               <td>{proposta.pasta_antes}</td>
               <td className={opcao && opcao.pasta !== proposta.pasta_antes ? "mudou" : ""}>
-                {proposta.opcoes.length > 1 ? (
+                {proposta.opcoes.length > 1 || proposta.escolher_pasta ? (
                   <select
                     aria-label="Pasta de destino"
                     value={escolhida}
@@ -88,7 +89,7 @@ export default function Renomear({ documentoId, onFechar, onFeito }: Props) {
                     <option value="">— escolha a pasta —</option>
                     {proposta.opcoes.map((o) => (
                       <option key={o.caminho} value={o.caminho}>
-                        {o.pasta}
+                        {proposta.escolher_pasta && o.pasta_nova ? `Criar a pasta ${o.pasta}` : o.pasta}
                       </option>
                     ))}
                   </select>

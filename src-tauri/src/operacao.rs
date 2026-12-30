@@ -35,6 +35,8 @@ pub struct PropostaArquivo {
     pub nome_depois: String,
     /// Mais de uma quando a pessoa precisa escolher a pasta (ex.: qual banco).
     pub opcoes: Vec<OpcaoDestino>,
+    /// A pessoa escolhe entre as pastas do gabinete (a do esquema é só uma sugestão).
+    pub escolher_pasta: bool,
     /// O documento já está com o nome e na pasta certos.
     pub sem_mudanca: bool,
 }
@@ -93,7 +95,15 @@ pub fn propor(
     if !base.is_dir() {
         return Err(format!("A pasta não existe: {}", base.display()));
     }
-    let pastas = pastas_no_disco(base, &p.pastas);
+    let mut pastas = pastas_no_disco(base, &p.pastas);
+    if p.escolher_pasta {
+        // Todas as que existem e, no fim, a sugerida pelo esquema, se ainda não existir.
+        pastas.retain(|s| !s.is_dir());
+        let mut existentes = Vec::new();
+        todas_as_pastas(raiz, &mut Vec::new(), esquema, &mut existentes);
+        existentes.append(&mut pastas);
+        pastas = existentes;
+    }
     if pastas.is_empty() {
         return Err(format!(
             "Não há pasta para escolher em {}. Crie a pasta no Explorador e tente de novo.",
@@ -121,7 +131,37 @@ pub fn propor(
         sem_mudanca: opcoes.len() == 1 && opcoes[0].caminho == caminho_antes,
         caminho_antes,
         opcoes,
+        escolher_pasta: p.escolher_pasta,
     })
+}
+
+/// As pastas do gabinete, em ordem alfabética, cada uma seguida das subpastas. Ficam de fora a
+/// caixa de entrada, as ocultas (`.x`) e as de controle do GoodSync.
+fn todas_as_pastas(
+    base: &Path,
+    partes: &mut Vec<String>,
+    esquema: &EsquemaCompilado,
+    saida: &mut Vec<PathBuf>,
+) {
+    let mut nomes: Vec<String> = std::fs::read_dir(base)
+        .into_iter()
+        .flatten()
+        .flatten()
+        // `file_type` não segue atalhos de pasta: não há risco de volta sem fim.
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|n| !n.starts_with('.') && !n.eq_ignore_ascii_case("_gsdata_"))
+        .collect();
+    nomes.sort_by_cached_key(|n| normalizar(n));
+    for nome in nomes {
+        let pasta = base.join(&nome);
+        partes.push(nome);
+        if !esquema.na_caixa(partes) {
+            saida.push(pasta.clone());
+            todas_as_pastas(&pasta, partes, esquema, saida);
+        }
+        partes.pop();
+    }
 }
 
 /// Pastas reais que correspondem às propostas. Uma pasta que já existe é usada como está escrita

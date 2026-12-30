@@ -39,6 +39,12 @@ pub struct ArquivoEntrada {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct Adicao {
+    pub copiados: usize,
+    pub falhas: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct Aberto {
     pub ficha: ficha::Ficha,
     /// Gaveta e valores que o nome do arquivo já diz, ou que a ficha já tem.
@@ -135,6 +141,72 @@ pub fn caixa(conn: &Connection, raiz: &Path, esquema: &EsquemaCompilado) -> Resu
         },
         arquivos,
     })
+}
+
+/// Copia arquivos de fora para a caixa de entrada. O original fica onde está, e nada é
+/// substituído: um nome que já existe ganha um número. Devolve quantos foram copiados e as falhas.
+pub fn adicionar(raiz: &Path, esquema: &EsquemaCompilado, arquivos: &[String]) -> Result<Adicao, String> {
+    let caixa = esquema.esquema.caixa_entrada.as_ref().ok_or("Defina antes a caixa de entrada.")?;
+    let pasta = juntar(raiz, &caixa.pasta);
+    if !pasta.is_dir() {
+        return Err(format!("A pasta da caixa de entrada não existe: {}", pasta.display()));
+    }
+    let mut r = Adicao { copiados: 0, falhas: Vec::new() };
+    for a in arquivos {
+        match copiar(Path::new(a), &pasta) {
+            Ok(()) => r.copiados += 1,
+            Err(e) => r.falhas.push(format!("{a}: {e}")),
+        }
+    }
+    Ok(r)
+}
+
+fn copiar(origem: &Path, pasta: &Path) -> Result<(), String> {
+    let nome = origem.file_name().and_then(|n| n.to_str()).ok_or("nome de arquivo inválido")?;
+    if deve_ignorar(nome) {
+        return Err("este arquivo não entra no catálogo".into());
+    }
+    if origem.starts_with(pasta) {
+        return Err("já está na caixa de entrada".into());
+    }
+    let texto = |e: std::io::Error| e.to_string();
+    let mut de = std::fs::File::open(origem).map_err(texto)?;
+    let meta = de.metadata().map_err(texto)?;
+    if !meta.is_file() {
+        return Err("não é um arquivo".into());
+    }
+    let (destino, mut para) = criar_sem_substituir(pasta, nome).map_err(texto)?;
+    let copia = std::io::copy(&mut de, &mut para).and_then(|_| para.sync_all());
+    if let Err(e) = copia {
+        // Só a cópia incompleta, criada agora por este app, é retirada.
+        drop(para);
+        let _ = std::fs::remove_file(&destino);
+        return Err(texto(e));
+    }
+    // A data de modificação acompanha a cópia; sem ela, a cópia continua válida.
+    if let Ok(data) = meta.modified() {
+        let _ = para.set_modified(data);
+    }
+    Ok(())
+}
+
+/// Cria "nome.pdf" ou, se já existir, "nome (2).pdf", "nome (3).pdf"…
+fn criar_sem_substituir(pasta: &Path, nome: &str) -> std::io::Result<(PathBuf, std::fs::File)> {
+    let p = Path::new(nome);
+    let base = p.file_stem().unwrap_or_default().to_string_lossy();
+    let extensao = p.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+    let mut n = 1;
+    loop {
+        let destino = match n {
+            1 => pasta.join(nome),
+            _ => pasta.join(format!("{base} ({n}){extensao}")),
+        };
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&destino) {
+            Ok(f) => return Ok((destino, f)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && n < 1000 => n += 1,
+            Err(e) => return Err(e),
+        }
+    }
 }
 
 fn arquivos_da_caixa(conn: &Connection, pasta: &Path) -> Result<Vec<ArquivoEntrada>, String> {
@@ -452,7 +524,9 @@ mod testes {
         );
         let p = conferir(&conn, c.arquivos[0].arquivo.documento.id, &raiz, &e, &norma).unwrap().proposta.unwrap();
         assert_eq!(p.nome_depois, "LC-214-2025 - Reforma.pdf");
-        assert_eq!(p.opcoes[0].pasta, "Normas");
+        // A pasta é escolhida entre as que existem; a caixa de entrada não aparece.
+        assert!(p.escolher_pasta);
+        assert_eq!(p.opcoes.iter().map(|o| o.pasta.as_str()).collect::<Vec<_>>(), ["Normas"]);
 
         cadastro::desfazer(&raiz, copias.path()).unwrap();
         assert!(!fs::read_to_string(raiz.join(crate::esquema::ARQUIVO_ESQUEMA)).unwrap().contains("[caixa_entrada]"));
@@ -460,6 +534,50 @@ mod testes {
         let pj = EsquemaCompilado::de_texto(MODELOS[0].2).unwrap();
         assert!(conferir_local(&pj, "0123 - EMPRESA/x").is_err());
         drop(d);
+    }
+
+    #[test]
+    fn na_biblioteca_a_pessoa_escolhe_a_pasta() {
+        let (_d, raiz, mut conn, _) =
+            preparar(1, &["Entrada/manual.pdf", "Reforma/Guias/x.pdf", "Holding/y.pdf", "_gsdata_/z.txt"]);
+        let copias = tempfile::tempdir().unwrap();
+        cadastro::salvar_caixa_entrada(&raiz, copias.path(), "Entrada").unwrap();
+        let estado = Esquemas::default().recarregar(&raiz);
+        let e = esquema(&estado);
+        let id = caixa(&conn, &raiz, &e).unwrap().arquivos[0].arquivo.documento.id;
+        let v = escolha(None, &[("tipo_arquivo", "MANUAL"), ("fonte", "RFB"), ("titulo", "CBS")]);
+        let p = conferir(&conn, id, &raiz, &e, &v).unwrap().proposta.unwrap();
+        let guias = Path::new("Reforma").join("Guias").to_string_lossy().into_owned();
+        let opcoes: Vec<(&str, bool)> = p.opcoes.iter().map(|o| (o.pasta.as_str(), o.pasta_nova)).collect();
+        assert_eq!(
+            opcoes,
+            [("Holding", false), ("Reforma", false), (guias.as_str(), false), ("Manuais e guias", true)]
+        );
+        arquivar(&mut conn, id, &raiz, &estado, &v, &p.caminho_antes, &p.opcoes[2].caminho).unwrap();
+        assert!(raiz.join("Reforma").join("Guias").join("RFB - CBS.pdf").is_file());
+        assert!(!raiz.join("Manuais e guias").exists(), "nenhuma pasta criada sem pedir");
+        let situacao: String =
+            conn.query_row("SELECT situacao FROM documento WHERE id = ?1", [id], |l| l.get(0)).unwrap();
+        assert_eq!(situacao, "no_padrao");
+        // Depois de arquivado, renomear pela ficha mantém a pasta escolhida.
+        assert!(operacao::propor(&conn, id, &raiz, &e, None, &[]).unwrap().sem_mudanca);
+    }
+
+    #[test]
+    fn adicionar_copia_sem_substituir() {
+        let (_d, raiz, _c, estado) = preparar(0, &["##01_ENTRADA_GERAL/nota.pdf"]);
+        let e = esquema(&estado);
+        let fora = tempfile::tempdir().unwrap();
+        let nota = fora.path().join("nota.pdf");
+        fs::write(&nota, "outra nota").unwrap();
+        let texto = |p: &Path| p.to_string_lossy().into_owned();
+        let na_caixa = raiz.join(ENTRADA).join("nota.pdf");
+        let r = adicionar(&raiz, &e, &[texto(&nota), texto(&na_caixa), texto(&fora.path().join("nao existe.pdf"))])
+            .unwrap();
+        assert_eq!((r.copiados, r.falhas.len()), (1, 2));
+        assert_eq!(fs::read_to_string(&na_caixa).unwrap(), "conteudo de nota.pdf");
+        assert_eq!(fs::read_to_string(raiz.join(ENTRADA).join("nota (2).pdf")).unwrap(), "outra nota");
+        assert!(nota.is_file(), "o original fica onde está");
     }
 
     #[test]

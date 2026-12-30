@@ -542,7 +542,19 @@ impl EsquemaCompilado {
                 }
             }
 
+            // Pasta à escolha da pessoa: qualquer uma serve, menos a caixa de entrada e a raiz.
+            let livre = !pastas.is_empty()
+                && !self.na_caixa(pastas)
+                && match tipo {
+                    Some(t) => self.pasta_a_escolha(t),
+                    None => self.esquema.tipos.iter().all(|t| self.pasta_a_escolha(t)),
+                };
             return match (tipo, destino) {
+                _ if livre => Classificacao {
+                    valores: candidato,
+                    situacao: Situacao::NoPadrao,
+                    motivo: String::new(),
+                },
                 (Some(_), Some(_)) => Classificacao {
                     valores: candidato,
                     situacao: Situacao::NoPadrao,
@@ -724,6 +736,12 @@ impl EsquemaCompilado {
             saida
         };
 
+        // Num gabinete sem gavetas, a pasta do esquema é só uma sugestão: o documento fica onde
+        // está ou, saindo da caixa de entrada, a pessoa escolhe a pasta.
+        let a_escolha = self.pasta_a_escolha(tipo);
+        let escolher_pasta = a_escolha && (pastas.is_empty() || self.na_caixa(&pastas));
+        let ficar_em = (a_escolha && !escolher_pasta).then(|| pastas.clone());
+
         // Prova: o nome novo, na pasta nova, precisa ser reconhecido como o mesmo tipo.
         let mut prova: std::path::PathBuf = gaveta.iter().collect();
         prova.extend(&destino_pastas);
@@ -734,7 +752,25 @@ impl EsquemaCompilado {
                 "O nome gerado (\"{nome}\") não segue a regra de nome do gabinete. Confira os valores da ficha."
             ));
         }
-        Ok(Proposta { nome, gaveta, pastas: destino_pastas })
+        Ok(Proposta { nome, gaveta, pastas: ficar_em.unwrap_or(destino_pastas), escolher_pasta })
+    }
+
+    /// A pasta deste tipo é escolhida pela pessoa? Vale nos gabinetes sem gavetas, para os
+    /// tipos em que o esquema deixa as subpastas livres (`\**`).
+    fn pasta_a_escolha(&self, tipo: &TipoArquivo) -> bool {
+        let destinos = destinos(tipo);
+        self.esquema.gaveta.is_none()
+            && !destinos.is_empty()
+            && destinos.iter().all(|d| d.pasta.split(['\\', '/']).next_back() == Some("**"))
+    }
+
+    /// As pastas (a partir da raiz) ficam na caixa de entrada ou dentro dela?
+    pub fn na_caixa(&self, pastas: &[String]) -> bool {
+        self.esquema.caixa_entrada.as_ref().is_some_and(|c| {
+            let caixa: Vec<&str> = c.pasta.split(['\\', '/']).filter(|p| !p.is_empty()).collect();
+            pastas.len() >= caixa.len()
+                && caixa.iter().zip(pastas).all(|(a, b)| normalizar(a) == normalizar(b))
+        })
     }
 
     /// Regras de nome que valem para o tipo: a própria dele ou, sem ela, as gerais.
@@ -865,6 +901,8 @@ pub struct Proposta {
     pub gaveta: Option<String>,
     /// Pastas dentro da gaveta. Pode conter [`PASTA_LIVRE`], que a pessoa escolhe.
     pub pastas: Vec<String>,
+    /// Gabinete sem gavetas: `pastas` é só a sugestão do esquema, e a pessoa escolhe a pasta.
+    pub escolher_pasta: bool,
 }
 
 /// Preenche uma regra de nome. Um trecho opcional `[...]` sem valor sai do nome; os detalhes
@@ -1390,7 +1428,20 @@ mod testes {
             proposta(1, "Normas/Federais/lc214.pdf", &v).unwrap(),
             ("Normas/Federais".into(), "LC-214-2025 - Reforma.pdf".into())
         );
-        assert_eq!(proposta(1, "Cartilhas/lc214.pdf", &v).unwrap().0, "Normas");
+        // A pasta é escolha da pessoa: renomear não tira o documento de onde está.
+        assert_eq!(proposta(1, "Holding/Legislação/lc214.pdf", &v).unwrap().0, "Holding/Legislação");
+    }
+
+    #[test]
+    fn biblioteca_aceita_qualquer_pasta_menos_a_caixa() {
+        let texto = format!("{}\n[caixa_entrada]\npasta = \"Entrada\"\n", MODELOS[1].2);
+        let b = EsquemaCompilado::de_texto(&texto).unwrap();
+        let s = |c: &str| b.classificar(&caminho(c)).situacao;
+        assert_eq!(s(r"Holding\Ebooks\SEBRAE - Guia.pdf"), Situacao::NoPadrao);
+        assert_eq!(s(r"Holding\LC-214-2025 - Reforma.pdf"), Situacao::NoPadrao);
+        assert_eq!(s(r"Holding\guia.pdf"), Situacao::ForaDoPadrao);
+        assert_eq!(s(r"Entrada\SEBRAE - Guia.pdf"), Situacao::ForaDoLugar);
+        assert_eq!(s("SEBRAE - Guia.pdf"), Situacao::ForaDoLugar);
     }
     use std::path::PathBuf;
 

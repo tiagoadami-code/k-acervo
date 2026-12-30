@@ -2547,6 +2547,13 @@ code {
   flex: 1;
 }
 
+.entrada-adicionar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
 .entrada-aviso {
   margin: 0;
   cursor: pointer;

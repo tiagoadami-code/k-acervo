@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { ask } from "@tauri-apps/plugin-dialog";
+import { ask, open } from "@tauri-apps/plugin-dialog";
 import type { Ficha } from "./Ficha";
 import type { Proposta } from "./Renomear";
 import { Icone } from "./Icones";
@@ -52,6 +52,7 @@ export default function Entrada({ versao, onMudou, onHistorico }: Props) {
   const [selecionado, setSelecionado] = useState<number | null>(null);
   const [erro, setErro] = useState<string | null>(null);
   const [mensagem, setMensagem] = useState<string | null>(null);
+  const [adicionados, setAdicionados] = useState(0);
 
   const carregar = useCallback(async () => {
     try {
@@ -72,6 +73,7 @@ export default function Entrada({ versao, onMudou, onHistorico }: Props) {
     const i = todos.findIndex((t) => t.arquivo.id === id);
     setSelecionado((todos[i + 1] ?? todos[i - 1])?.arquivo.id ?? null);
     setMensagem(destino);
+    setAdicionados(0);
     carregar();
     onMudou();
   }
@@ -87,7 +89,27 @@ export default function Entrada({ versao, onMudou, onHistorico }: Props) {
 
   if (!caixas) return erro ? <p className="erro">{erro}</p> : <p className="vazio">Abrindo…</p>;
 
+  async function adicionar(c: Caixa) {
+    try {
+      const arquivos = await open({
+        multiple: true,
+        title: `Adicionar arquivos à caixa de entrada de ${c.gabinete}`,
+      });
+      if (!arquivos?.length) return;
+      const r = await invoke<{ copiados: number; falhas: string[] }>("adicionar_entrada", {
+        raiz: c.raiz,
+        arquivos,
+      });
+      setErro(r.falhas.length ? `Não foi possível adicionar: ${r.falhas.join("; ")}` : null);
+      setAdicionados(r.copiados);
+      setMensagem(null);
+    } catch (e) {
+      setErro(String(e));
+    }
+  }
+
   const semCaixa = caixas.filter((c) => !c.pasta || !c.pasta_existe);
+  const prontas = caixas.filter((c) => c.pasta && c.pasta_existe);
   return (
     <div className="navegacao">
       {erro && (
@@ -104,6 +126,26 @@ export default function Entrada({ versao, onMudou, onHistorico }: Props) {
           </button>
         </p>
       )}
+      {prontas.length > 0 && (
+        <div className="entrada-adicionar">
+          {prontas.map((c) => (
+            <button
+              key={c.raiz}
+              className="secundario pequeno"
+              onClick={() => adicionar(c)}
+              title={`Copia os arquivos escolhidos para ${c.pasta}. Os originais ficam onde estão.`}
+            >
+              Adicionar arquivos{prontas.length > 1 ? ` a ${c.gabinete}` : ""}…
+            </button>
+          ))}
+          {adicionados > 0 && (
+            <small role="status">
+              {adicionados === 1 ? "1 arquivo copiado" : `${adicionados} arquivos copiados`} para a
+              caixa. A lista se atualiza em poucos segundos; os originais continuam onde estavam.
+            </small>
+          )}
+        </div>
+      )}
       {caixas.length === 0 && (
         <section className="cartao">
           <p className="vazio">Vigie uma pasta com esquema para usar a caixa de entrada.</p>
@@ -115,14 +157,12 @@ export default function Entrada({ versao, onMudou, onHistorico }: Props) {
       {caixas.length > semCaixa.length && todos.length === 0 && (
         <section className="cartao">
           <h2>Nada para arquivar</h2>
-          {caixas
-            .filter((c) => c.pasta && c.pasta_existe)
-            .map((c) => (
-              <p key={c.raiz} className="dica">
-                Os arquivos colocados em <strong>{c.pasta}</strong> ({c.gabinete}) aparecem aqui
-                poucos segundos depois.
-              </p>
-            ))}
+          {prontas.map((c) => (
+            <p key={c.raiz} className="dica">
+              Os arquivos colocados em <strong>{c.pasta}</strong> ({c.gabinete}) aparecem aqui
+              poucos segundos depois.
+            </p>
+          ))}
         </section>
       )}
       {atual && (
@@ -225,7 +265,7 @@ function Formulario({ caixa, arquivo, onArquivado }: PropsForm) {
           setConferencia(c);
           setDestino((d) => {
             const opcoes = c.proposta?.opcoes ?? [];
-            if (opcoes.length === 1) return opcoes[0].caminho;
+            if (opcoes.length === 1 && !c.proposta?.escolher_pasta) return opcoes[0].caminho;
             return opcoes.some((o) => o.caminho === d) ? d : "";
           });
           setEmDia(true);
@@ -239,6 +279,8 @@ function Formulario({ caixa, arquivo, onArquivado }: PropsForm) {
   const detalhe = (codigo: string) => aberto?.ficha.detalhes.find((d) => d.codigo === codigo);
   const proposta = conferencia?.proposta ?? null;
   const opcao = proposta?.opcoes.find((o) => o.caminho === destino);
+  /** Pasta nova num gabinete em que a pessoa escolhe a pasta: só com o clique no botão. */
+  const soNoBotao = !!proposta?.escolher_pasta && !!opcao?.pasta_nova;
   const pronto = emDia && !fazendo && !!opcao && !opcao.impedimento;
 
   async function arquivar(e: React.FormEvent) {
@@ -299,7 +341,13 @@ function Formulario({ caixa, arquivo, onArquivado }: PropsForm) {
   }
 
   return (
-    <form className="nav-area entrada-form" onSubmit={arquivar}>
+    <form
+      className="nav-area entrada-form"
+      onSubmit={arquivar}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" && soNoBotao && !(e.target instanceof HTMLButtonElement)) e.preventDefault();
+      }}
+    >
       <div className="nav-cabeca">
         <h3>Arquivar</h3>
       </div>
@@ -350,19 +398,19 @@ function Formulario({ caixa, arquivo, onArquivado }: PropsForm) {
             <dd>{proposta.nome_depois}</dd>
             <dt>Pasta</dt>
             <dd>
-              {proposta.opcoes.length > 1 ? (
+              {proposta.opcoes.length > 1 || proposta.escolher_pasta ? (
                 <select aria-label="Pasta de destino" value={destino} onChange={(e) => setDestino(e.target.value)}>
                   <option value="">— escolha a pasta —</option>
                   {proposta.opcoes.map((o) => (
                     <option key={o.caminho} value={o.caminho}>
-                      {o.pasta}
+                      {proposta.escolher_pasta && o.pasta_nova ? `Criar a pasta ${o.pasta}` : o.pasta}
                     </option>
                   ))}
                 </select>
               ) : (
                 opcao?.pasta
               )}
-              {opcao?.pasta_nova && <small className="dica"> (será criada)</small>}
+              {opcao?.pasta_nova && <small className="dica"> (será criada{soNoBotao && "; confirme no botão"})</small>}
             </dd>
           </dl>
         ) : (
@@ -370,7 +418,7 @@ function Formulario({ caixa, arquivo, onArquivado }: PropsForm) {
         )}
         {opcao?.impedimento && <p className="erro">{opcao.impedimento}</p>}
         {erro && <p className="erro">{erro}</p>}
-        <button type="submit" disabled={!pronto} title="Renomear e mover o arquivo (Enter)">
+        <button type="submit" disabled={!pronto} title={`Renomear e mover o arquivo${soNoBotao ? "" : " (Enter)"}`}>
           <Icone nome="certo" tamanho={14} /> {fazendo ? "Arquivando…" : "Confirmar e arquivar"}
         </button>
       </div>

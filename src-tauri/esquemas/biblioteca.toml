@@ -2,8 +2,8 @@
 #
 # Este arquivo fica na pasta raiz da biblioteca e pode ser editado à mão.
 # Linhas começadas por # são comentários. A Biblioteca não tem gavetas: cada tipo de
-# material tem sua pasta, logo abaixo da pasta raiz.
-# ATENÇÃO: os nomes das pastas abaixo são sugestões; ajuste-os aos nomes reais.
+# material tem uma pasta sugerida, logo abaixo da pasta raiz.
+# As pastas abaixo são só sugestões: ao arquivar, a pessoa escolhe entre as pastas que existem.
 
 [gabinete]
 codigo = "biblioteca"
