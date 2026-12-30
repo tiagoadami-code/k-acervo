@@ -203,7 +203,16 @@ button:disabled {
 }
 
 .andamento {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
   margin-top: 0.75rem;
+}
+
+.andamento-texto {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .erro {

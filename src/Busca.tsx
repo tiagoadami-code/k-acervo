@@ -107,16 +107,22 @@ const TelaBusca = forwardRef<BuscaRef, Props>(function TelaBusca(
 
   // Busca 200 ms depois da última tecla.
   useEffect(() => {
+    // Só vale a resposta da busca mais recente (elas podem chegar fora de ordem).
+    let atual = true;
     const t = setTimeout(() => {
       invoke<Resultado>("buscar", { filtros, limite: LIMITE })
         .then((r) => {
+          if (!atual) return;
           setResultado(r);
           setSelecionado(0);
           setErro(null);
         })
-        .catch((e) => setErro(String(e)));
+        .catch((e) => atual && setErro(String(e)));
     }, 200);
-    return () => clearTimeout(t);
+    return () => {
+      atual = false;
+      clearTimeout(t);
+    };
   }, [filtros, versao]);
 
   useEffect(() => {

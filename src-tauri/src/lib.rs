@@ -23,12 +23,18 @@ use std::time::{Duration, Instant};
 use tauri::{Emitter, Manager, State};
 
 /// Catálogo aberto, compartilhado entre as funções chamadas pela tela.
+///
+/// Uma varredura ocupa o catálogo até terminar. Por isso, toda função que o usa é
+/// `command(async)`: ela espera fora da thread da janela, que continua respondendo (inclusive
+/// ao botão "Parar varredura").
 struct Estado {
     conn: Arc<Mutex<Connection>>,
     arquivo: PathBuf,
     vigia: vigia::Vigia,
     esquemas: Arc<gabinete::Esquemas>,
     leitor: conteudo::Leitor,
+    /// Botão "Parar varredura".
+    parada: varredura::Parada,
     /// O PDFium, compartilhado entre a leitura do conteúdo e a pré-visualização.
     pdf: Arc<conteudo::LeitorPdf>,
 }
@@ -71,7 +77,7 @@ fn versao_app() -> &'static str {
     env!("CARGO_PKG_VERSION")
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn info_catalogo(estado: State<'_, Estado>) -> Result<InfoCatalogo, String> {
     let conn = estado.conn.lock().map_err(|e| e.to_string())?;
     Ok(InfoCatalogo {
@@ -82,7 +88,7 @@ fn info_catalogo(estado: State<'_, Estado>) -> Result<InfoCatalogo, String> {
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn listar_pastas_vigiadas(estado: State<'_, Estado>) -> Result<Vec<PastaVigiada>, String> {
     let conn = estado.conn.lock().map_err(|e| e.to_string())?;
     let pastas = catalogo::pastas_vigiadas(&conn).map_err(|e| e.to_string())?;
@@ -128,6 +134,8 @@ async fn adicionar_pasta(
     estado: State<'_, Estado>,
     pasta: String,
 ) -> Result<varredura::Resumo, String> {
+    // Desde já: um pedido de parada vale mesmo enquanto esta pasta espera a vez.
+    let parar = estado.parada.acompanhar();
     let nova = std::path::absolute(&pasta).map_err(|e| e.to_string())?;
     if !nova.is_dir() {
         return Err(format!("A pasta não existe: {}", nova.display()));
@@ -154,10 +162,10 @@ async fn adicionar_pasta(
     }
     // Vigiar antes de varrer: o que mudar durante a varredura gera uma atualização depois.
     let _ = estado.vigia.vigiar(&nova);
-    varrer_pasta(app, estado, nova_txt).await
+    varrer_em_segundo_plano(app, &estado, nova_txt, parar).await
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn remover_pasta(estado: State<'_, Estado>, pasta: String) -> Result<(), String> {
     estado.vigia.parar(std::path::Path::new(&pasta));
     estado.esquemas.esquecer(std::path::Path::new(&pasta));
@@ -165,28 +173,32 @@ fn remover_pasta(estado: State<'_, Estado>, pasta: String) -> Result<(), String>
     catalogo::remover_pasta_vigiada(&conn, &pasta).map_err(|e| e.to_string())
 }
 
-/// Varre a pasta em segundo plano, enviando o andamento à tela pelo evento "varredura-progresso".
-/// Depois, relê o esquema e refaz as fichas automáticas da pasta inteira.
 #[tauri::command]
 async fn varrer_pasta(
     app: tauri::AppHandle,
     estado: State<'_, Estado>,
     pasta: String,
 ) -> Result<varredura::Resumo, String> {
+    let parar = estado.parada.acompanhar();
+    varrer_em_segundo_plano(app, &estado, pasta, parar).await
+}
+
+/// Varre a pasta em segundo plano, enviando o andamento à tela pelo evento "varredura-progresso".
+/// Depois, relê o esquema e refaz as fichas automáticas da pasta inteira.
+async fn varrer_em_segundo_plano(
+    app: tauri::AppHandle,
+    estado: &Estado,
+    pasta: String,
+    parar: impl Fn() -> bool + Send + 'static,
+) -> Result<varredura::Resumo, String> {
     let conn = estado.conn.clone();
     let esquemas = estado.esquemas.clone();
     let leitor = estado.leitor.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let mut conn = conn.lock().map_err(|e| e.to_string())?;
-        let mut ultimo_aviso = Instant::now() - Duration::from_secs(1);
-        let raiz = std::path::Path::new(&pasta);
-        let resumo = varredura::varrer(&mut conn, raiz, |p| {
-            // No máximo 5 avisos por segundo, para não sobrecarregar a tela.
-            if ultimo_aviso.elapsed() >= Duration::from_millis(200) {
-                ultimo_aviso = Instant::now();
-                let _ = app.emit("varredura-progresso", p);
-            }
-        })?;
+        let pedidos = [(PathBuf::from(&pasta), Vec::new())];
+        let progresso = avisar_progresso(app, "varredura-progresso");
+        let resumo = varredura::varrer_varias(&mut conn, &pedidos, progresso, &parar)?.remove(0);
         let estado_esquema = esquemas.recarregar(std::path::Path::new(&resumo.pasta));
         gabinete::atualizar_fichas(&mut conn, std::path::Path::new(&resumo.pasta), &estado_esquema, None)?;
         leitor.avisar();
@@ -196,7 +208,28 @@ async fn varrer_pasta(
     .map_err(|e| e.to_string())?
 }
 
+/// Envia o andamento da varredura à tela, no máximo 5 vezes por segundo.
+fn avisar_progresso(
+    app: tauri::AppHandle,
+    evento: &'static str,
+) -> impl Fn(&varredura::Progresso) + Send + 'static {
+    let ultimo_aviso = std::cell::Cell::new(Instant::now());
+    move |p| {
+        if ultimo_aviso.get().elapsed() >= Duration::from_millis(200) {
+            ultimo_aviso.set(Instant::now());
+            let _ = app.emit(evento, p);
+        }
+    }
+}
+
+/// Para a varredura em andamento. O que já foi lido fica no catálogo. Não usa o catálogo (que
+/// está ocupado pela varredura), por isso responde na hora.
 #[tauri::command]
+fn parar_varredura(estado: State<'_, Estado>) {
+    estado.parada.pedir();
+}
+
+#[tauri::command(async)]
 fn listar_documentos(
     estado: State<'_, Estado>,
     pasta: String,
@@ -226,7 +259,7 @@ fn aviso_modelo_esquema(pasta: String, modelo: String) -> Option<String> {
 
 /// Cria o arquivo de esquema na pasta vigiada a partir de um modelo (a tela pede confirmação
 /// antes) e refaz as fichas. Nunca substitui um esquema existente.
-#[tauri::command]
+#[tauri::command(async)]
 fn aplicar_modelo_esquema(
     estado: State<'_, Estado>,
     pasta: String,
@@ -242,7 +275,7 @@ fn aplicar_modelo_esquema(
 }
 
 /// Nomes dos detalhes e dos tipos de arquivo do esquema da pasta (para a tela).
-#[tauri::command]
+#[tauri::command(async)]
 fn rotulos_esquema(estado: State<'_, Estado>, pasta: String) -> Option<esquema::Rotulos> {
     match estado.esquemas.obter(std::path::Path::new(&pasta)) {
         gabinete::EstadoEsquema::Carregado(e) => Some(e.rotulos()),
@@ -260,7 +293,7 @@ fn pasta_copias(estado: &Estado) -> PathBuf {
 }
 
 /// Detalhes e tipos de arquivo do esquema da pasta, com a contagem de uso de cada valor.
-#[tauri::command]
+#[tauri::command(async)]
 fn ler_cadastro(estado: State<'_, Estado>, pasta: String) -> Result<cadastro::Cadastro, String> {
     let mut c = cadastro::ler_da_pasta(std::path::Path::new(&pasta), &pasta_copias(&estado))?;
     let conn = estado.conn.lock().map_err(|e| e.to_string())?;
@@ -271,7 +304,7 @@ fn ler_cadastro(estado: State<'_, Estado>, pasta: String) -> Result<cadastro::Ca
 
 /// Grava o cadastro editado no arquivo de esquema (a tela pede confirmação antes, mostrando a
 /// prévia). Com `so_previa`, só devolve a lista de mudanças. Depois de gravar, refaz as fichas.
-#[tauri::command]
+#[tauri::command(async)]
 fn salvar_cadastro(
     estado: State<'_, Estado>,
     pasta: String,
@@ -288,7 +321,7 @@ fn salvar_cadastro(
 }
 
 /// Volta o esquema da pasta para a versão anterior à última gravação e refaz as fichas.
-#[tauri::command]
+#[tauri::command(async)]
 fn desfazer_cadastro(estado: State<'_, Estado>, pasta: String) -> Result<(), String> {
     cadastro::desfazer(std::path::Path::new(&pasta), &pasta_copias(&estado))?;
     reler_esquema(estado, pasta)
@@ -308,7 +341,7 @@ fn raiz_do_documento(conn: &Connection, documento_id: i64) -> Result<PathBuf, St
 }
 
 /// Ficha do documento, com todos os detalhes do esquema do gabinete.
-#[tauri::command]
+#[tauri::command(async)]
 fn ler_ficha(estado: State<'_, Estado>, documento_id: i64) -> Result<ficha::Ficha, String> {
     let conn = estado.conn.lock().map_err(|e| e.to_string())?;
     let raiz = raiz_do_documento(&conn, documento_id)?;
@@ -322,7 +355,7 @@ fn ler_ficha(estado: State<'_, Estado>, documento_id: i64) -> Result<ficha::Fich
 }
 
 /// Grava as alterações manuais da ficha (só no catálogo; nenhum arquivo é alterado).
-#[tauri::command]
+#[tauri::command(async)]
 fn salvar_ficha(
     estado: State<'_, Estado>,
     documento_id: i64,
@@ -342,7 +375,7 @@ fn salvar_ficha(
 /// de esquema para cima (sem substituir outro) e para de vigiar a pasta. A tela pede confirmação
 /// antes e, em seguida, inclui a pasta acima com `adicionar_pasta`. Devolve a pasta acima e um
 /// aviso, se o esquema da gaveta ficou onde estava.
-#[tauri::command]
+#[tauri::command(async)]
 fn trocar_pela_pasta_acima(
     estado: State<'_, Estado>,
     pasta: String,
@@ -385,7 +418,7 @@ struct ResultadoBusca {
 }
 
 /// Busca por nome, ficha e conteúdo em todas as pastas vigiadas (ou numa), com filtros e contagens.
-#[tauri::command]
+#[tauri::command(async)]
 fn buscar(
     estado: State<'_, Estado>,
     filtros: busca::Filtros,
@@ -416,7 +449,7 @@ fn buscar(
 }
 
 /// Navegação: cada pasta vigiada (gabinete) com as suas gavetas.
-#[tauri::command]
+#[tauri::command(async)]
 fn navegar_raizes(estado: State<'_, Estado>) -> Result<Vec<navegacao::Raiz>, String> {
     let conn = estado.conn.lock().map_err(|e| e.to_string())?;
     let pastas = catalogo::pastas_vigiadas(&conn).map_err(|e| e.to_string())?;
@@ -445,7 +478,7 @@ fn conferir_pasta_vigiada(conn: &Connection, pasta: &str) -> Result<(), String> 
 }
 
 /// Navegação: pastas logo abaixo de uma pasta.
-#[tauri::command]
+#[tauri::command(async)]
 fn navegar_subpastas(estado: State<'_, Estado>, pasta: String) -> Result<Vec<navegacao::Entrada>, String> {
     let conn = estado.conn.lock().map_err(|e| e.to_string())?;
     conferir_pasta_vigiada(&conn, &pasta)?;
@@ -492,7 +525,7 @@ async fn listar_visoes(estado: State<'_, Estado>) -> Result<Vec<VisaoComTotal>, 
 }
 
 /// Salva a busca como visão (sem `id`: nova; com `id`: altera a existente).
-#[tauri::command]
+#[tauri::command(async)]
 fn salvar_visao(
     estado: State<'_, Estado>,
     id: Option<i64>,
@@ -504,7 +537,7 @@ fn salvar_visao(
 }
 
 /// Exclui a visão. Só a busca salva some: nenhum documento é tocado.
-#[tauri::command]
+#[tauri::command(async)]
 fn excluir_visao(estado: State<'_, Estado>, id: i64) -> Result<(), String> {
     let conn = estado.conn.lock().map_err(|e| e.to_string())?;
     visao::excluir(&conn, id).map(|_| ()).map_err(|e| e.to_string())
@@ -530,7 +563,7 @@ async fn navegar_visao(estado: State<'_, Estado>, id: i64) -> Result<ConteudoVis
 }
 
 /// Navegação: documentos que estão direto na pasta.
-#[tauri::command]
+#[tauri::command(async)]
 fn navegar_arquivos(estado: State<'_, Estado>, pasta: String) -> Result<Vec<navegacao::Arquivo>, String> {
     let conn = estado.conn.lock().map_err(|e| e.to_string())?;
     conferir_pasta_vigiada(&conn, &pasta)?;
@@ -538,7 +571,7 @@ fn navegar_arquivos(estado: State<'_, Estado>, pasta: String) -> Result<Vec<nave
 }
 
 /// Abre uma pasta (vigiada) no Explorador de Arquivos.
-#[tauri::command]
+#[tauri::command(async)]
 fn abrir_pasta(estado: State<'_, Estado>, pasta: String) -> Result<(), String> {
     {
         let conn = estado.conn.lock().map_err(|e| e.to_string())?;
@@ -560,14 +593,14 @@ fn caminho_do_documento(estado: &Estado, documento_id: i64) -> Result<PathBuf, S
 }
 
 /// Abre o documento no programa padrão do Windows (só leitura pelo app: nada é alterado).
-#[tauri::command]
+#[tauri::command(async)]
 fn abrir_documento(estado: State<'_, Estado>, documento_id: i64) -> Result<(), String> {
     let caminho = caminho_do_documento(&estado, documento_id)?;
     tauri_plugin_opener::open_path(&caminho, None::<&str>).map_err(|e| e.to_string())
 }
 
 /// Abre o Explorador na pasta do documento, com ele selecionado.
-#[tauri::command]
+#[tauri::command(async)]
 fn mostrar_na_pasta(estado: State<'_, Estado>, documento_id: i64) -> Result<(), String> {
     let caminho = caminho_do_documento(&estado, documento_id)?;
     tauri_plugin_opener::reveal_item_in_dir(&caminho).map_err(|e| e.to_string())
@@ -647,7 +680,7 @@ fn responder_previa(app: &tauri::AppHandle, pedido: &tauri::http::Request<Vec<u8
 }
 
 /// Lê de novo o esquema da pasta e refaz as fichas automáticas.
-#[tauri::command]
+#[tauri::command(async)]
 fn reler_esquema(estado: State<'_, Estado>, pasta: String) -> Result<(), String> {
     let raiz = std::path::Path::new(&pasta);
     let estado_esquema = estado.esquemas.recarregar(raiz);
@@ -689,10 +722,17 @@ pub fn run() {
             });
             let app_vigia = app.handle().clone();
             let leitor_vigia = leitor.clone();
-            let vigia = vigia::Vigia::iniciar(conn.clone(), esquemas.clone(), move |atualizacao| {
-                let _ = app_vigia.emit("catalogo-atualizado", atualizacao);
-                leitor_vigia.avisar();
-            })?;
+            let parada = varredura::Parada::default();
+            let vigia = vigia::Vigia::iniciar(
+                conn.clone(),
+                esquemas.clone(),
+                parada.clone(),
+                avisar_progresso(app.handle().clone(), "varredura-automatica"),
+                move |atualizacao| {
+                    let _ = app_vigia.emit("catalogo-atualizado", atualizacao);
+                    leitor_vigia.avisar();
+                },
+            )?;
             // Ao abrir: vigiar cada pasta e varrê-la inteira, para captar o que mudou
             // enquanto o app estava fechado.
             let pastas = catalogo::pastas_vigiadas(&conn.lock().expect("catálogo"))?;
@@ -702,7 +742,7 @@ pub fn run() {
                     vigia.varrer_completa(&caminho);
                 }
             }
-            app.manage(Estado { conn, arquivo, vigia, esquemas, leitor, pdf });
+            app.manage(Estado { conn, arquivo, vigia, esquemas, leitor, parada, pdf });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -712,6 +752,7 @@ pub fn run() {
             adicionar_pasta,
             remover_pasta,
             varrer_pasta,
+            parar_varredura,
             listar_documentos,
             modelos_esquema,
             aplicar_modelo_esquema,

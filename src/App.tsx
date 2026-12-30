@@ -43,6 +43,7 @@ type ErroArquivo = { caminho: string; mensagem: string };
 type GrupoDuplicado = { hash: string; caminhos: string[] };
 type Resumo = {
   pasta: string;
+  interrompida: boolean;
   novos: number;
   copias: number;
   movidos: number;
@@ -119,6 +120,9 @@ function App() {
   const [selecionada, setSelecionada] = useState<string | null>(null);
   const [varrendo, setVarrendo] = useState(false);
   const [progresso, setProgresso] = useState<Progresso | null>(null);
+  // Varredura que o app faz sozinho ao abrir (null = nenhuma em andamento).
+  const [automatica, setAutomatica] = useState<Progresso | null>(null);
+  const [parando, setParando] = useState(false);
   const [resumo, setResumo] = useState<Resumo | null>(null);
   const [documentos, setDocumentos] = useState<Documento[]>([]);
   const [atividades, setAtividades] = useState<Atividade[]>([]);
@@ -182,11 +186,20 @@ function App() {
     const pararProgresso = listen<Progresso>("varredura-progresso", (ev) =>
       setProgresso(ev.payload),
     );
+    const pararAutomatica = listen<Progresso>("varredura-automatica", (ev) =>
+      setAutomatica(ev.payload),
+    );
     const pararVigia = listen<Atualizacao>("catalogo-atualizado", (ev) => {
       const { pasta, resumo: r, erro: falha, esquema_relido } = ev.payload;
+      setAutomatica(null);
+      const mudancas = r && descreverMudancas(r);
       const texto =
         falha ??
-        (esquema_relido ? "Esquema alterado: fichas refeitas" : r && descreverMudancas(r));
+        (esquema_relido
+          ? "Esquema alterado: fichas refeitas"
+          : r?.interrompida
+            ? `Varredura parada antes do fim${mudancas ? `: ${mudancas}` : ""}`
+            : mudancas);
       if (texto) {
         const hora = new Date().toLocaleTimeString("pt-BR");
         setAtividades((lista) =>
@@ -216,6 +229,7 @@ function App() {
     window.addEventListener("keydown", atalho);
     return () => {
       pararProgresso.then((f) => f());
+      pararAutomatica.then((f) => f());
       pararVigia.then((f) => f());
       pararConteudo.then((f) => f());
       window.removeEventListener("keydown", atalho);
@@ -237,6 +251,22 @@ function App() {
     } finally {
       setVarrendo(false);
       atualizarListas();
+    }
+  }
+
+  // Não há varredura em andamento: o próximo "Parar varredura" começa do zero.
+  const emVarredura = varrendo || automatica !== null;
+  useEffect(() => {
+    if (!emVarredura) setParando(false);
+  }, [emVarredura]);
+
+  async function pararVarredura() {
+    setParando(true);
+    try {
+      await invoke("parar_varredura");
+    } catch (e) {
+      setParando(false);
+      setErro(String(e));
     }
   }
 
@@ -340,6 +370,8 @@ function App() {
     }
     atualizarListas();
   }
+
+  const andamento = varrendo ? progresso : automatica;
 
   function rotuloDetalhe(detalhe: string): string {
     return rotulos?.detalhes[detalhe] ?? detalhe;
@@ -546,7 +578,11 @@ function App() {
                     >
                       <Icone nome="atualizar" tamanho={14} /> Varrer de novo
                     </button>
-                    <button className="discreto" onClick={() => pararDeVigiar(p.caminho)}>
+                    <button
+                      className="discreto"
+                      onClick={() => pararDeVigiar(p.caminho)}
+                      disabled={emVarredura}
+                    >
                       Parar de vigiar
                     </button>
                   </div>
@@ -555,11 +591,22 @@ function App() {
             </div>
           )}
 
-          {varrendo && (
-            <p className="andamento">
-              Analisando… {progresso ? `${progresso.analisados} arquivos` : ""}
-              {progresso && <span className="caminho">{progresso.caminho_atual}</span>}
-            </p>
+          {emVarredura && (
+            <div className="andamento">
+              <div className="andamento-texto" role="status">
+                {parando ? "Parando…" : "Analisando…"}{" "}
+                {andamento && plural(andamento.analisados, "arquivo", "arquivos")}
+                {andamento && <span className="caminho">{andamento.caminho_atual}</span>}
+              </div>
+              <button
+                className="secundario"
+                onClick={pararVarredura}
+                disabled={parando}
+                title="O que já foi analisado fica no catálogo"
+              >
+                <Icone nome="fechar" tamanho={14} /> Parar varredura
+              </button>
+            </div>
           )}
           {erro && <p className="erro">{erro}</p>}
         </section>
@@ -585,7 +632,13 @@ function App() {
 
         {resumo && (
           <section className="cartao">
-            <h2>Resultado da varredura</h2>
+            <h2>{resumo.interrompida ? "Varredura parada antes do fim" : "Resultado da varredura"}</h2>
+            {resumo.interrompida && (
+              <p className="aviso">
+                O que já foi analisado está no catálogo. Para continuar, use{" "}
+                <strong>Varrer de novo</strong>: esses arquivos não são relidos.
+              </p>
+            )}
             <table className="resumo">
               <tbody>
                 <tr><td>Novos no catálogo</td><td>{resumo.novos - resumo.copias}</td></tr>

@@ -9,7 +9,7 @@
 
 use crate::gabinete::{self, EstadoEsquema, Esquemas};
 use crate::esquema::ARQUIVO_ESQUEMA;
-use crate::varredura::{self, Resumo};
+use crate::varredura::{self, Parada, Progresso, Resumo};
 use notify::event::{AccessKind, EventKind, MetadataKind, ModifyKind};
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use rusqlite::Connection;
@@ -56,10 +56,15 @@ pub struct Vigia {
 }
 
 impl Vigia {
-    /// Inicia o vigia. `ao_atualizar` é chamado depois de cada atualização automática.
+    /// Inicia o vigia. `ao_atualizar` é chamado depois de cada atualização automática, e
+    /// `ao_progredir`, durante as varreduras de pastas inteiras (ao abrir o app), que a pessoa
+    /// também pode parar por `parada`. As atualizações de só algumas subpastas não param: são
+    /// curtas, e o aviso do Windows não se repete.
     pub fn iniciar(
         conn: Arc<Mutex<Connection>>,
         esquemas: Arc<Esquemas>,
+        parada: Parada,
+        ao_progredir: impl Fn(&Progresso) + Send + 'static,
         ao_atualizar: impl Fn(Atualizacao) + Send + 'static,
     ) -> notify::Result<Self> {
         let (envio, recebimento) = mpsc::channel::<Pedido>();
@@ -132,8 +137,16 @@ impl Vigia {
                     if pedidos.is_empty() {
                         continue;
                     }
+                    let inteira = pedidos.iter().any(|(_, partes)| partes.is_empty());
+                    let pediu_parada = parada.acompanhar();
+                    let parar = || inteira && pediu_parada();
+                    let progresso = |p: &Progresso| {
+                        if inteira {
+                            ao_progredir(p);
+                        }
+                    };
                     let resultado = match conn.lock() {
-                        Ok(mut c) => varredura::varrer_varias(&mut c, &pedidos, |_| {}).map(
+                        Ok(mut c) => varredura::varrer_varias(&mut c, &pedidos, progresso, &parar).map(
                             |resumos| {
                                 for r in &resumos {
                                     let raiz = PathBuf::from(&r.pasta);
@@ -301,7 +314,7 @@ mod testes {
         let raiz = std::path::absolute(dir.path()).unwrap();
         let conn = Arc::new(Mutex::new(catalogo::abrir_em_memoria().unwrap()));
         let (tx, rx) = mpsc::channel();
-        let vigia = Vigia::iniciar(conn.clone(), Arc::default(), move |a| {
+        let vigia = Vigia::iniciar(conn.clone(), Arc::default(), Parada::default(), |_| {}, move |a| {
             let _ = tx.send(a);
         })
         .unwrap();

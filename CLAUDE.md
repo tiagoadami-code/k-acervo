@@ -279,6 +279,12 @@ Cada fase só começa quando a anterior está em uso real. **Comece pela Fase 1 
 | Fase 1 concluída | Versão 0.17.0 conferida pelo dono no Windows; lista de detalhes de cada esquema revisada; **uso nas pastas reais autorizado** pelo dono. Os testes do código continuam só em pastas de teste | Critério de pronto da Fase 1 |
 | Nomes internos | Trocados na versão 0.18.0 (ver o Glossário). O catálogo é migrado ao abrir, com uma cópia antes (`catalogo.antes-da-migracao-7.db`, na pasta de dados do app). Esquemas com os nomes antigos continuam aceitos (`src-tauri/src/nomes_antigos.rs`); o arquivo só é regravado quando a pessoa salva o Cadastro do esquema. Versões anteriores à 0.18.0 não leem um esquema já regravado: atualizar todos os computadores antes | Escolha do dono, antes do uso real |
 
+### 30/12/2026
+
+| Tema | Decisão | Motivo |
+| --- | --- | --- |
+| Parar a varredura (versão 0.19.0) | Botão "Parar varredura" na tela Pastas vigiadas; vale também para a varredura automática ao abrir o app e para as que esperam a vez. O que já foi lido fica no catálogo e nada é marcado como ausente; "Varrer de novo" continua sem reler esses arquivos. As atualizações curtas do vigia (só algumas subpastas) não param. No código, toda função chamada pela tela que usa o catálogo é `command(async)`, para a janela não travar enquanto a varredura o ocupa | Pastas grandes demoram, e a pessoa precisa poder interromper sem perder o que já foi feito |
+
 ## 9. Em aberto (não decidir sozinho; perguntar ao dono)
 
 - Validade de alerta de cada tipo de documento do esquema Clientes PJ (ex.: cartão CNPJ).

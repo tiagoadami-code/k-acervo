@@ -11,6 +11,9 @@
 //! - documento catalogado que não foi encontrado → marcado como ausente (nunca é apagado);
 //! - arquivo só na nuvem já catalogado → continua presente, sem ser lido (ler o baixaria);
 //! - mesmo hash em caminhos diferentes → duplicado, listado para a pessoa decidir.
+//!
+//! A pessoa pode parar a varredura no meio ([`Parada`]): o que já foi lido fica no catálogo, e
+//! nada é marcado como ausente, porque o que não foi visto pode só não ter sido alcançado.
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
@@ -19,6 +22,8 @@ use std::collections::{HashMap, HashSet};
 use std::fs::{File, Metadata};
 use std::io::Read;
 use std::path::{MAIN_SEPARATOR, Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::UNIX_EPOCH;
 
 /// Arquivos que nunca entram no catálogo (comparação sem diferenciar maiúsculas).
@@ -28,6 +33,26 @@ const NOMES_IGNORADOS: &[&str] = &[
     "thumbs.db",
     ".ds_store",
 ];
+
+/// Pedido para parar as varreduras em andamento, compartilhado entre a tela e o núcleo.
+/// É um contador: cada varredura guarda o valor de quando foi pedida e para se ele mudar.
+/// Assim, o pedido vale também para as que ainda esperam a vez, e não para as seguintes.
+#[derive(Clone, Default)]
+pub struct Parada(Arc<AtomicU64>);
+
+impl Parada {
+    /// Para as varreduras em andamento e as que esperam a vez.
+    pub fn pedir(&self) {
+        self.0.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Pergunta "devo parar?" para uma varredura pedida agora.
+    pub fn acompanhar(&self) -> impl Fn() -> bool + Send + 'static {
+        let contador = self.0.clone();
+        let inicio = contador.load(Ordering::Relaxed);
+        move || contador.load(Ordering::Relaxed) != inicio
+    }
+}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Progresso {
@@ -50,6 +75,8 @@ pub struct GrupoDuplicado {
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Resumo {
     pub pasta: String,
+    /// A pessoa parou a varredura antes do fim.
+    pub interrompida: bool,
     pub novos: u64,
     /// Dos novos, quantos têm o mesmo conteúdo de um documento já catalogado (cópias).
     pub copias: u64,
@@ -85,6 +112,7 @@ struct Trabalho {
 }
 
 /// Varre `pasta` (e subpastas) e atualiza o catálogo. `progresso` é chamado a cada arquivo.
+#[cfg(test)]
 pub fn varrer(
     conn: &mut Connection,
     pasta: &Path,
@@ -97,23 +125,28 @@ pub fn varrer(
 /// pastas, que sabe onde houve mudança). Lista vazia = a pasta inteira. Uma parte que não
 /// existe mais (subpasta apagada ou renomeada) não é percorrida, mas os documentos dela são
 /// marcados como ausentes ou reencontrados em outro lugar pelo hash.
+#[cfg(test)]
 pub fn varrer_partes(
     conn: &mut Connection,
     pasta: &Path,
     partes: &[PathBuf],
     progresso: impl FnMut(&Progresso),
 ) -> Result<Resumo, String> {
-    let mut resumos = varrer_varias(conn, &[(pasta.to_path_buf(), partes.to_vec())], progresso)?;
+    let mut resumos =
+        varrer_varias(conn, &[(pasta.to_path_buf(), partes.to_vec())], progresso, &|| false)?;
     Ok(resumos.remove(0))
 }
 
 /// Varre várias pastas vigiadas **de uma só vez**: primeiro percorre todas, depois reconcilia.
 /// Assim, um arquivo movido de uma pasta vigiada para outra é reconhecido como movido,
 /// qualquer que seja a ordem das pastas. Devolve um resumo por pasta, na mesma ordem.
+/// Se `parar` responder sim no meio, grava o que já foi lido e devolve os resumos com
+/// `interrompida`; a próxima varredura não relê esses arquivos.
 pub fn varrer_varias(
     conn: &mut Connection,
     pedidos: &[(PathBuf, Vec<PathBuf>)],
     mut progresso: impl FnMut(&Progresso),
+    parar: &dyn Fn() -> bool,
 ) -> Result<Vec<Resumo>, String> {
     let tx = conn.transaction().map_err(erro_bd)?;
     let mut trabalhos: Vec<Trabalho> = Vec::new();
@@ -139,6 +172,7 @@ pub fn varrer_varias(
 
     // 1. Percorrer todas as pastas: atualiza o que já está no catálogo e separa os caminhos novos.
     let mut analisados = 0u64;
+    let mut interrompida = false;
     {
         let mut buscar = tx
             .prepare("SELECT id, hash, tamanho, modificado_em FROM documento WHERE caminho = ?1")
@@ -151,7 +185,7 @@ pub fn varrer_varias(
             )
             .map_err(erro_bd)?;
 
-        for t in trabalhos.iter_mut() {
+        'percurso: for t in trabalhos.iter_mut() {
             let resumo = &mut t.resumo;
             for entrada in t
                 .escopos
@@ -159,6 +193,10 @@ pub fn varrer_varias(
                 .filter(|e| e.is_dir())
                 .flat_map(|e| walkdir::WalkDir::new(e).follow_links(false))
             {
+                if parar() {
+                    interrompida = true;
+                    break 'percurso;
+                }
                 let entrada = match entrada {
                     Ok(e) => e,
                     Err(e) => {
@@ -225,8 +263,12 @@ pub fn varrer_varias(
                             .map_err(erro_bd)?;
                         resumo.inalterados += 1;
                     }
-                    Some((id, hash_antigo, _, _)) => match calcular_hash(&caminho_buf) {
-                        Ok(hash) => {
+                    Some((id, hash_antigo, _, _)) => match hash_ou_parar(&caminho_buf, parar) {
+                        Ok(None) => {
+                            interrompida = true;
+                            break 'percurso;
+                        }
+                        Ok(Some(hash)) => {
                             if hash == hash_antigo {
                                 resumo.inalterados += 1;
                             } else {
@@ -238,8 +280,12 @@ pub fn varrer_varias(
                         }
                         Err(e) => resumo.erros.push(ErroArquivo { caminho, mensagem: e }),
                     },
-                    None => match calcular_hash(&caminho_buf) {
-                        Ok(hash) => t.candidatos.push(Candidato {
+                    None => match hash_ou_parar(&caminho_buf, parar) {
+                        Ok(None) => {
+                            interrompida = true;
+                            break 'percurso;
+                        }
+                        Ok(Some(hash)) => t.candidatos.push(Candidato {
                             caminho,
                             hash,
                             tamanho,
@@ -253,7 +299,9 @@ pub fn varrer_varias(
     }
 
     // 2. Documentos que sumiram: os das partes percorridas que não foram vistos agora,
-    //    mais os já marcados como ausentes (em qualquer pasta).
+    //    mais os já marcados como ausentes (em qualquer pasta). Numa varredura interrompida, o
+    //    que não foi visto pode só não ter sido alcançado: valem só os já ausentes, e o passo 3
+    //    ainda reconhece um movido quando o arquivo não existe mais no caminho antigo.
     let mut sumidos_por_hash: HashMap<String, Vec<i64>> = HashMap::new();
     let mut ja_vistos: HashSet<i64> = HashSet::new();
     for t in trabalhos.iter_mut() {
@@ -263,13 +311,19 @@ pub fn varrer_varias(
                 .prepare(
                     "SELECT id, hash, ausente_desde IS NULL FROM documento
                       WHERE ultima_varredura IS NOT ?1
-                        AND (ausente_desde IS NOT NULL OR substr(caminho, 1, ?2) = ?3)
+                        AND (ausente_desde IS NOT NULL
+                             OR (NOT ?4 AND substr(caminho, 1, ?2) = ?3))
                       ORDER BY id",
                 )
                 .map_err(erro_bd)?;
             let linhas = st
                 .query_map(
-                    params![t.id_varredura, prefixo_escopo.chars().count() as i64, prefixo_escopo],
+                    params![
+                        t.id_varredura,
+                        prefixo_escopo.chars().count() as i64,
+                        prefixo_escopo,
+                        interrompida
+                    ],
                     |l| Ok((l.get::<_, i64>(0)?, l.get::<_, String>(1)?, l.get::<_, bool>(2)?)),
                 )
                 .map_err(erro_bd)?;
@@ -365,13 +419,15 @@ pub fn varrer_varias(
         }
     }
 
-    // 5. Duplicados e registro de cada varredura no histórico.
+    // 5. Duplicados e registro de cada varredura no histórico (sem data de conclusão se a
+    //    pessoa parou no meio).
     let mut resumos = Vec::new();
     for mut t in trabalhos {
+        t.resumo.interrompida = interrompida;
         t.resumo.duplicados = duplicados(&tx, &t.prefixo).map_err(erro_bd)?;
         let r = &t.resumo;
         tx.execute(
-            "UPDATE varredura SET concluida_em = datetime('now'), novos = ?2, movidos = ?3,
+            "UPDATE varredura SET concluida_em = iif(?10, NULL, datetime('now')), novos = ?2, movidos = ?3,
                     editados = ?4, inalterados = ?5, ausentes = ?6, ignorados = ?7,
                     somente_nuvem = ?8, erros = ?9
               WHERE id = ?1",
@@ -384,7 +440,8 @@ pub fn varrer_varias(
                 r.ausentes as i64,
                 r.ignorados as i64,
                 r.somente_nuvem as i64,
-                r.erros.len() as i64
+                r.erros.len() as i64,
+                interrompida
             ],
         )
         .map_err(erro_bd)?;
@@ -460,18 +517,28 @@ pub fn deve_ignorar(nome: &str) -> bool {
 }
 
 /// SHA-256 do conteúdo, lendo o arquivo em blocos (serve para arquivos grandes).
+#[cfg(test)]
 pub fn calcular_hash(caminho: &Path) -> Result<String, String> {
+    hash_ou_parar(caminho, &|| false).map(|h| h.expect("sem pedido de parada"))
+}
+
+/// O mesmo hash, conferindo `parar` a cada bloco: um arquivo grande não segura a parada.
+/// `None` = parou no meio.
+fn hash_ou_parar(caminho: &Path, parar: &dyn Fn() -> bool) -> Result<Option<String>, String> {
     let mut arquivo = File::open(caminho).map_err(|e| format!("Não foi possível abrir: {e}"))?;
     let mut hasher = Sha256::new();
     let mut bloco = vec![0u8; 1024 * 1024];
     loop {
+        if parar() {
+            return Ok(None);
+        }
         let n = arquivo.read(&mut bloco).map_err(|e| format!("Erro de leitura: {e}"))?;
         if n == 0 {
             break;
         }
         hasher.update(&bloco[..n]);
     }
-    Ok(hasher.finalize().iter().map(|b| format!("{b:02x}")).collect())
+    Ok(Some(hasher.finalize().iter().map(|b| format!("{b:02x}")).collect()))
 }
 
 fn data_modificacao(meta: &Metadata) -> i64 {
@@ -588,6 +655,105 @@ mod testes {
         assert_eq!(catalogo::total_documentos(&conn).unwrap(), 2);
         // O arquivo do FileCenter continua intacto.
         assert_eq!(fs::read_to_string(sub.join("!fcinfo.ini")).unwrap(), "[FileCenter]");
+    }
+
+    /// Varre e pede para parar ao chegar no arquivo número `n`.
+    fn varrer_e_parar_no(conn: &mut Connection, pasta: &Path, n: u64) -> Resumo {
+        let parada = Parada::default();
+        let parar = parada.acompanhar();
+        let pedidos = [(pasta.to_path_buf(), Vec::new())];
+        let progresso = |p: &Progresso| {
+            if p.analisados == n {
+                parada.pedir();
+            }
+        };
+        varrer_varias(conn, &pedidos, progresso, &parar).unwrap().remove(0)
+    }
+
+    #[test]
+    fn parar_guarda_o_que_ja_foi_lido_e_a_proxima_continua() {
+        let dir = tempfile::tempdir().unwrap();
+        for i in 0..5 {
+            fs::write(dir.path().join(format!("{i}.pdf")), format!("conteudo {i}")).unwrap();
+        }
+        let mut conn = catalogo::abrir_em_memoria().unwrap();
+        let r = varrer_e_parar_no(&mut conn, dir.path(), 3);
+        assert!(r.interrompida);
+        assert_eq!((r.novos, r.ausentes), (2, 0));
+        let concluida: Option<String> = conn
+            .query_row("SELECT concluida_em FROM varredura ORDER BY id DESC", [], |l| l.get(0))
+            .unwrap();
+        assert!(concluida.is_none());
+
+        let r = varrer_sem_progresso(&mut conn, dir.path());
+        assert!(!r.interrompida);
+        assert_eq!((r.novos, r.inalterados, r.ausentes), (3, 2, 0));
+    }
+
+    #[test]
+    fn parar_nao_marca_ausentes_nem_confunde_copia_com_movido() {
+        let dir = tempfile::tempdir().unwrap();
+        for i in 0..4 {
+            fs::write(dir.path().join(format!("{i}.pdf")), format!("conteudo {i}")).unwrap();
+        }
+        let mut conn = catalogo::abrir_em_memoria().unwrap();
+        varrer_sem_progresso(&mut conn, dir.path());
+        let id_0 = id_de(&conn, &dir.path().join("0.pdf"));
+
+        // Uma cópia em outra pasta vigiada, com a varredura parada antes de ver os originais.
+        let outra = tempfile::tempdir().unwrap();
+        fs::write(outra.path().join("copia.pdf"), "conteudo 0").unwrap();
+        let pedidos =
+            [(outra.path().to_path_buf(), Vec::new()), (dir.path().to_path_buf(), Vec::new())];
+        let parada = Parada::default();
+        let parar = parada.acompanhar();
+        let progresso = |p: &Progresso| {
+            if p.analisados == 2 {
+                parada.pedir();
+            }
+        };
+        let r = varrer_varias(&mut conn, &pedidos, progresso, &parar).unwrap();
+        assert_eq!((r[0].copias, r[0].movidos), (1, 0));
+        assert_eq!(r[0].ausentes + r[1].ausentes, 0);
+        assert_eq!(id_de(&conn, &dir.path().join("0.pdf")), id_0);
+        assert!(!ausente(&conn, id_0));
+    }
+
+    #[test]
+    fn parar_ainda_reconhece_movido() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("a.pdf"), "a").unwrap();
+        let mut conn = catalogo::abrir_em_memoria().unwrap();
+        varrer_sem_progresso(&mut conn, dir.path());
+        let id = id_de(&conn, &dir.path().join("a.pdf"));
+        let destino = tempfile::tempdir().unwrap();
+        fs::rename(dir.path().join("a.pdf"), destino.path().join("b.pdf")).unwrap();
+
+        let pedidos = [
+            (destino.path().to_path_buf(), Vec::new()),
+            (dir.path().to_path_buf(), Vec::new()),
+        ];
+        // Para depois de ler o arquivo no lugar novo, ao entrar na pasta antiga (a 5ª pergunta:
+        // a pasta, o arquivo, os dois blocos da leitura e a pasta antiga).
+        let lidos = std::cell::Cell::new(0);
+        let parar = || {
+            lidos.set(lidos.get() + 1);
+            lidos.get() > 4
+        };
+        let r = varrer_varias(&mut conn, &pedidos, |_| {}, &parar).unwrap();
+        assert!(r[0].interrompida);
+        assert_eq!((r[0].movidos, r[0].novos), (1, 0));
+        assert_eq!(id_de(&conn, &destino.path().join("b.pdf")), id);
+    }
+
+    #[test]
+    fn pedido_de_parada_vale_para_as_que_esperam_e_nao_para_as_seguintes() {
+        let parada = Parada::default();
+        let esperando = parada.acompanhar();
+        assert!(!esperando());
+        parada.pedir();
+        assert!(esperando());
+        assert!(!parada.acompanhar()());
     }
 
     #[test]
@@ -816,7 +982,7 @@ mod testes {
             if inverter {
                 pedidos.reverse();
             }
-            let r = varrer_varias(&mut conn, &pedidos, |_| {}).unwrap();
+            let r = varrer_varias(&mut conn, &pedidos, |_| {}, &|| false).unwrap();
             let total = |f: fn(&Resumo) -> u64| r.iter().map(f).sum::<u64>();
             assert_eq!(total(|r| r.movidos), 1, "ordem invertida: {inverter}");
             assert_eq!(total(|r| r.novos), 0);

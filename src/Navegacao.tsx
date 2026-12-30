@@ -218,11 +218,17 @@ export default function Navegacao({
     [onErro],
   );
 
+  // Só vale a resposta do último pedido de arquivos (elas podem chegar fora de ordem).
+  const pedidoArquivos = useRef(0);
+
   const carregarArquivos = useCallback(
     async (caminho: string) => {
+      const pedido = ++pedidoArquivos.current;
       try {
-        setArquivos(await invoke<Arquivo[]>("navegar_arquivos", { pasta: caminho }));
+        const lista = await invoke<Arquivo[]>("navegar_arquivos", { pasta: caminho });
+        if (pedido === pedidoArquivos.current) setArquivos(lista);
       } catch (e) {
+        if (pedido !== pedidoArquivos.current) return;
         onErro(String(e));
         setArquivos([]);
       }
@@ -251,11 +257,14 @@ export default function Navegacao({
   }, [versao, versaoVisoes, onErro]);
 
   async function carregarVisao(id: number) {
+    const pedido = ++pedidoArquivos.current;
     try {
       const r = await invoke<{ visao: Visao; total: number; arquivos: Arquivo[] }>("navegar_visao", { id });
+      if (pedido !== pedidoArquivos.current) return;
       setArquivos(r.arquivos);
       setTotalVisao(r.total);
     } catch (e) {
+      if (pedido !== pedidoArquivos.current) return;
       onErro(String(e));
       setVisaoSel(null);
       setArquivos([]);
