@@ -135,6 +135,21 @@ const MIGRACOES: &[&str] = &[
                  FROM json_each(visao.filtros, '$.facetas') j))), '$.facetas')
      WHERE json_valid(filtros) AND json_type(filtros, '$.facetas') = 'object';
     "#,
+    // 8 — histórico das operações com arquivos (renomear e mover), para desfazer. Não depende
+    //     do documento continuar no catálogo.
+    r#"
+    CREATE TABLE operacao (
+        id             INTEGER PRIMARY KEY,
+        documento_id   INTEGER NOT NULL,
+        hash           TEXT    NOT NULL,
+        caminho_antes  TEXT    NOT NULL,
+        caminho_depois TEXT    NOT NULL,
+        situacao       TEXT    NOT NULL,  -- iniciada | feita | desfazendo | desfeita
+        feita_em       TEXT    NOT NULL DEFAULT (datetime('now')),
+        desfeita_em    TEXT
+    );
+    CREATE INDEX operacao_documento ON operacao(documento_id);
+    "#,
 ];
 
 /// Abre (ou cria) o catálogo no arquivo indicado e aplica as migrações pendentes.
@@ -421,7 +436,7 @@ mod testes {
         conn.execute("DELETE FROM documento", []).unwrap();
         assert_eq!(conn.query_row("SELECT count(*) FROM ficha", [], |l| l.get::<_, i64>(0)).unwrap(), 0);
         // A cópia de segurança tem o catálogo como estava.
-        let copia = Connection::open(dir.path().join("catalogo.antes-da-migracao-7.db")).unwrap();
+        let copia = Connection::open(dir.path().join(format!("catalogo.antes-da-migracao-{}.db", MIGRACOES.len()))).unwrap();
         let n: i64 = copia.query_row("SELECT count(*) FROM ficha WHERE faceta = 'detalhe'", [], |l| l.get(0)).unwrap();
         assert_eq!(n, 1);
     }

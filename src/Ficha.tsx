@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { Icone } from "./Icones";
+import Renomear from "./Renomear";
 
 type Opcao = { valor: string; rotulo: string };
 type DetalheFicha = {
@@ -15,7 +16,7 @@ type DetalheFicha = {
   manuais: string[];
   editavel: boolean;
 };
-type Ficha = { documento_id: number; caminho: string; gabinete: string; detalhes: DetalheFicha[] };
+export type Ficha = { documento_id: number; caminho: string; gabinete: string; detalhes: DetalheFicha[] };
 type Alteracao = { detalhe: string; valores: string[] | null };
 
 const DICAS: Record<string, string> = {
@@ -42,6 +43,7 @@ export default function TelaFicha({ documentoId, onFechar, onSalvo }: Props) {
   const [outros, setOutros] = useState<string[]>([]);
   const [erro, setErro] = useState<string | null>(null);
   const [mensagem, setMensagem] = useState<string | null>(null);
+  const [renomeando, setRenomeando] = useState(false);
 
   useEffect(() => {
     invoke<Ficha>("ler_ficha", { documentoId }).then(setFicha).catch((e) => setErro(String(e)));
@@ -51,6 +53,7 @@ export default function TelaFicha({ documentoId, onFechar, onSalvo }: Props) {
 
   function editar(f: DetalheFicha) {
     setMensagem(null);
+    setRenomeando(false); // a proposta vale para a ficha salva
     setVoltar((l) => l.filter((c) => c !== f.codigo));
     const atuais = efetivos(f);
     setEdicao((e) => ({ ...e, [f.codigo]: atuais.length ? [...atuais] : [""] }));
@@ -173,6 +176,18 @@ export default function TelaFicha({ documentoId, onFechar, onSalvo }: Props) {
             <button className="secundario" onClick={fechar} title={alterado ? "Descartar as alterações e fechar" : "Fechar a ficha"}>
               {alterado ? "Cancelar" : "Fechar"}
             </button>
+            <button
+              className="secundario"
+              onClick={() => (setMensagem(null), setErro(null), setRenomeando(true))}
+              disabled={!ficha || alterado || renomeando}
+              title={
+                alterado
+                  ? "Salve a ficha antes: o nome e a pasta vêm dela"
+                  : "Ver o nome e a pasta que a ficha indica; nada muda sem a sua confirmação"
+              }
+            >
+              <Icone nome="ir" tamanho={14} /> Renomear e mover…
+            </button>
             <button onClick={salvar} disabled={!alterado}>
               <Icone nome="salvar" tamanho={14} /> Salvar ficha
             </button>
@@ -180,10 +195,23 @@ export default function TelaFicha({ documentoId, onFechar, onSalvo }: Props) {
         </header>
 
         <div className="cadastro-corpo">
+          {renomeando && (
+            <Renomear
+              documentoId={documentoId}
+              onFechar={() => setRenomeando(false)}
+              onFeito={(nova) => {
+                setFicha(nova);
+                setRenomeando(false);
+                setMensagem("Arquivo renomeado e movido. Para voltar atrás, use a aba Histórico.");
+                onSalvo();
+              }}
+            />
+          )}
           <p className="dica">
             Valores <strong>automáticos</strong> são lidos da pasta e do nome do arquivo. Um valor{" "}
             <strong>manual</strong> toma o lugar do automático e nunca é sobrescrito pelo app. A
-            ficha fica no catálogo: o arquivo não é alterado.
+            ficha fica no catálogo: salvá-la não altera o arquivo. Para o nome e a pasta seguirem a
+            ficha, use <strong>Renomear e mover</strong>.
           </p>
           {!ficha && !erro && <p className="vazio">Lendo a ficha…</p>}
           {ficha && (
@@ -262,7 +290,7 @@ export default function TelaFicha({ documentoId, onFechar, onSalvo }: Props) {
                                 ? ""
                                 : "Sem valor automático: o detalhe ficará vazio"
                             }
-                            onClick={() => setVoltar((l) => [...l, f.codigo])}
+                            onClick={() => (setRenomeando(false), setVoltar((l) => [...l, f.codigo]))}
                           >
                             Voltar ao automático
                           </button>

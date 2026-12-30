@@ -568,6 +568,158 @@ impl EsquemaCompilado {
         }
     }
 
+    /// Nome e pasta que o documento deve ter, segundo a ficha (`valores`: detalhe e valor, já
+    /// com os manuais no lugar dos automáticos). É a regra de nome lida no sentido direto.
+    /// O nome proposto é sempre conferido: precisa ser lido de volta por `classificar`.
+    pub fn propor(&self, relativo: &Path, valores: &[(String, String)]) -> Result<Proposta, String> {
+        let atual = self.classificar(relativo);
+        if atual.situacao == Situacao::Excecao {
+            return Err(format!("Este arquivo não se renomeia pelo app: {}.", atual.motivo));
+        }
+        let mut pastas: Vec<String> = relativo
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy().into_owned())
+            .collect();
+        let arquivo = pastas.pop().ok_or("Caminho vazio")?;
+        let gaveta = self.esquema.gaveta.is_some().then(|| pastas.remove(0));
+        let codigo_gaveta = gaveta
+            .as_deref()
+            .and_then(|g| self.gaveta_re.as_ref()?.captures(g)?.name("codigo").map(|m| m.as_str().to_string()));
+
+        let valor = |d: &str| valores.iter().find(|(f, _)| f == d).map(|(_, v)| v.as_str());
+        let tipo = valor(DETALHE_TIPO)
+            .and_then(|c| self.tipo(c))
+            .ok_or("Preencha o Tipo de arquivo na ficha e salve antes de renomear.")?;
+        let data_que_vale = tipo.data_que_vale.as_deref().unwrap_or("competencia");
+        let campo = |detalhe: &str, formato: Option<&str>| -> Result<String, String> {
+            let (codigo, texto) = match detalhe {
+                DETALHE_GAVETA => (DETALHE_GAVETA, codigo_gaveta.as_deref()),
+                REFERENCIA => (data_que_vale, valor(data_que_vale)),
+                outro => (outro, valor(outro)),
+            };
+            let nome = self.detalhe(codigo).map_or(codigo, |d| d.nome.as_str());
+            let texto = texto.ok_or_else(|| nome.to_string())?;
+            let de_data = detalhe == REFERENCIA
+                || self
+                    .detalhe(codigo)
+                    .is_some_and(|d| matches!(d.tipo, TipoDetalhe::Data | TipoDetalhe::Periodo));
+            let pronto = if de_data {
+                let padrao = if self.detalhe(codigo).is_some_and(|d| d.tipo == TipoDetalhe::Data)
+                    && detalhe != REFERENCIA
+                {
+                    "AAAA-MM-DD"
+                } else {
+                    "AAAA-MM"
+                };
+                let formato = formato.unwrap_or(padrao);
+                formatar_data(texto, formato).ok_or_else(|| format!("{nome} no formato {formato}"))?
+            } else {
+                texto_para_nome(texto)
+            };
+            if pronto.is_empty() { Err(nome.to_string()) } else { Ok(pronto) }
+        };
+
+        // Nome: a primeira regra que serve ao tipo e tem todos os detalhes preenchidos.
+        let regra_propria = self
+            .esquema
+            .regras
+            .iter()
+            .any(|r| r.quando.get(DETALHE_TIPO).is_some_and(|c| c == &tipo.codigo));
+        let mut faltas: Option<Vec<String>> = None;
+        let mut base: Option<String> = None;
+        for r in &self.esquema.regras {
+            let propria = r.quando.get(DETALHE_TIPO).is_some_and(|c| c == &tipo.codigo);
+            if regra_propria && !propria || !r.quando.iter().all(|(f, v)| tem_valor(valores, f, v)) {
+                continue;
+            }
+            match preencher_padrao(&r.padrao, &campo) {
+                Ok(n) => {
+                    base = Some(n);
+                    break;
+                }
+                // Mostra o que falta para a regra mais perto de servir.
+                Err(f) if faltas.as_ref().is_none_or(|a| f.len() < a.len()) => faltas = Some(f),
+                Err(_) => {}
+            }
+        }
+        let base = base.ok_or_else(|| match faltas {
+            Some(f) => format!("Para gerar o nome, falta preencher na ficha: {}.", f.join(", ")),
+            None => "Nenhuma regra de nome do esquema serve para este documento.".into(),
+        })?;
+        let nome = match Path::new(&arquivo).extension() {
+            Some(e) => format!("{base}.{}", e.to_string_lossy()),
+            None => base,
+        };
+
+        // Pasta: destinos que combinam com a ficha; os que têm condição vêm antes.
+        let mut possiveis: Vec<Destino> = destinos(tipo)
+            .into_iter()
+            .filter(|d| d.quando.iter().all(|(f, v)| tem_valor(valores, f, v)))
+            .filter(|d| {
+                d.fixos.iter().all(|(f, v)| valor(f).is_none() || tem_valor(valores, f, v))
+            })
+            .collect();
+        if possiveis.iter().any(|d| !d.quando.is_empty()) {
+            possiveis.retain(|d| !d.quando.is_empty());
+        }
+        let na_atual = possiveis.iter().position(|d| pasta_casa(&d.pasta, &pastas));
+        let destino = match (na_atual, possiveis.len()) {
+            (Some(i), _) => &possiveis[i],
+            (None, 1) => &possiveis[0],
+            (None, 0) => {
+                return Err(format!("Nenhuma pasta de destino do tipo {} combina com a ficha.", tipo.codigo));
+            }
+            _ => {
+                let mut nomes: Vec<&str> = possiveis
+                    .iter()
+                    .flat_map(|d| d.fixos.keys())
+                    .map(|f| self.detalhe(f).map_or(f.as_str(), |d| d.nome.as_str()))
+                    .collect();
+                nomes.sort();
+                nomes.dedup();
+                return Err(format!(
+                    "O tipo {} tem mais de uma pasta de destino. Preencha na ficha: {}.",
+                    tipo.codigo,
+                    nomes.join(", ")
+                ));
+            }
+        };
+        let partes: Vec<&str> = destino.pasta.split(['\\', '/']).filter(|p| !p.is_empty()).collect();
+        let destino_pastas = if na_atual.is_some() && partes.contains(&"**") {
+            pastas.clone()
+        } else {
+            let mut saida = Vec::new();
+            for (i, p) in partes.iter().enumerate() {
+                match *p {
+                    "**" => {}
+                    // Qualquer nome: mantém a pasta em que já está, ou a pessoa escolhe.
+                    PASTA_LIVRE => saida.push(match na_atual {
+                        Some(_) => pastas[i].clone(),
+                        None => PASTA_LIVRE.into(),
+                    }),
+                    "{AAAA}" | "{AAAA-MM}" => saida.push(
+                        campo(REFERENCIA, Some(p.trim_matches(['{', '}'])))
+                            .map_err(|f| format!("Para achar a pasta, falta preencher na ficha: {f}."))?,
+                    ),
+                    literal => saida.push(literal.to_string()),
+                }
+            }
+            saida
+        };
+
+        // Prova: o nome novo, na pasta nova, precisa ser reconhecido como o mesmo tipo.
+        let mut prova: std::path::PathBuf = gaveta.iter().collect();
+        prova.extend(&destino_pastas);
+        prova.push(&nome);
+        let c = self.classificar(&prova);
+        if c.situacao != Situacao::NoPadrao || !tem_valor(&c.valores, DETALHE_TIPO, &tipo.codigo) {
+            return Err(format!(
+                "O nome gerado (\"{nome}\") não segue a regra de nome do gabinete. Confira os valores da ficha."
+            ));
+        }
+        Ok(Proposta { nome, gaveta, pastas: destino_pastas })
+    }
+
     /// Escreve o valor como está na lista do esquema (maiúsculas e acentos), se estiver nela.
     fn canonico(&self, detalhe: &str, valor: &str) -> String {
         let lista: Vec<&String> = if detalhe == DETALHE_TIPO {
@@ -582,6 +734,79 @@ impl EsquemaCompilado {
             .cloned()
             .unwrap_or_else(|| valor.to_string())
     }
+}
+
+/// Pedaço de uma pasta de destino que aceita qualquer nome (ex.: BANCO - CONTA).
+pub const PASTA_LIVRE: &str = "{*}";
+
+/// Nome e pasta propostos para um documento.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Proposta {
+    pub nome: String,
+    /// Pasta da gaveta (se o gabinete tem gavetas). Não muda.
+    pub gaveta: Option<String>,
+    /// Pastas dentro da gaveta. Pode conter [`PASTA_LIVRE`], que a pessoa escolhe.
+    pub pastas: Vec<String>,
+}
+
+/// Preenche uma regra de nome. Um trecho opcional `[...]` sem valor sai do nome; os detalhes
+/// obrigatórios sem valor são devolvidos no erro.
+fn preencher_padrao(
+    padrao: &str,
+    campo: &impl Fn(&str, Option<&str>) -> Result<String, String>,
+) -> Result<String, Vec<String>> {
+    let mut saida = String::new();
+    let mut faltas = Vec::new();
+    // Trechos opcionais abertos: tamanho do nome ao abrir e se algum valor faltou.
+    let mut abertos: Vec<(usize, bool)> = Vec::new();
+    let mut resto = padrao;
+    while let Some(c) = resto.chars().next() {
+        resto = &resto[c.len_utf8()..];
+        match c {
+            '{' => {
+                let (dentro, depois) = resto.split_once('}').unwrap_or((resto, ""));
+                resto = depois;
+                let (detalhe, formato) = match dentro.split_once(':') {
+                    Some((d, f)) => (d.trim(), Some(f.trim())),
+                    None => (dentro.trim(), None),
+                };
+                match (campo(detalhe, formato), abertos.last_mut()) {
+                    (Ok(v), _) => saida.push_str(&v),
+                    (Err(_), Some(aberto)) => aberto.1 = true,
+                    (Err(f), None) => faltas.push(f),
+                }
+            }
+            '[' => abertos.push((saida.len(), false)),
+            ']' => {
+                if let Some((inicio, true)) = abertos.pop() {
+                    saida.truncate(inicio);
+                }
+            }
+            outro => saida.push(outro),
+        }
+    }
+    if faltas.is_empty() { Ok(saida) } else { Err(faltas) }
+}
+
+/// "2026-11-05" no formato pedido (ex.: AAAA-MM). `None` se a data não chega a esse detalhe.
+fn formatar_data(valor: &str, formato: &str) -> Option<String> {
+    let tamanho = formato.chars().filter(|c| c.is_ascii_alphabetic()).count();
+    let com_traco = match tamanho {
+        4 => 4,
+        6 => 7,
+        _ => 10,
+    };
+    let inicio = valor.get(..com_traco)?;
+    Some(if formato.contains('-') { inicio.to_string() } else { inicio.replace('-', "") })
+}
+
+/// Troca o que o Windows não aceita em nome de arquivo por "-".
+fn texto_para_nome(s: &str) -> String {
+    let limpo: String = s
+        .chars()
+        .map(|c| if c.is_control() || r#"<>:"/\|?*"#.contains(c) { '-' } else { c })
+        .collect();
+    limpo.trim_matches([' ', '.']).to_string()
 }
 
 fn excecao(valores: Vec<(String, String)>, motivo: &str) -> Classificacao {
@@ -898,6 +1123,88 @@ pub fn sem_acento(s: &str) -> String {
 #[cfg(test)]
 mod testes {
     use super::*;
+
+    fn proposta(modelo: usize, relativo: &str, valores: &[(&str, &str)]) -> Result<(String, String), String> {
+        let e = EsquemaCompilado::de_texto(MODELOS[modelo].2).unwrap();
+        let valores: Vec<(String, String)> =
+            valores.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
+        let relativo: std::path::PathBuf = relativo.split('/').collect();
+        e.propor(&relativo, &valores).map(|p| (p.pastas.join("/"), p.nome))
+    }
+
+    #[test]
+    fn propor_mensal_anual_e_opcionais() {
+        let de = "0123 - X/80_ATENDIMENTO/guia baixada.PDF";
+        let das = [("tipo_arquivo", "DAS"), ("documento", "GUIA"), ("competencia", "2026-11")];
+        assert_eq!(
+            proposta(0, de, &das).unwrap(),
+            ("20_FISCAL/2026/2026-11".into(), "2026-11_0123_DAS_GUIA.PDF".into())
+        );
+        let mut com_opcionais = das.to_vec();
+        com_opcionais.extend([("anotacoes", "FILIAL: 2"), ("versao", "2")]);
+        assert_eq!(proposta(0, de, &com_opcionais).unwrap().1, "2026-11_0123_DAS_GUIA_FILIAL- 2_v2.PDF");
+        assert_eq!(
+            proposta(0, de, &[("tipo_arquivo", "DEFIS"), ("documento", "RECIBO"), ("competencia", "2026")]).unwrap(),
+            ("20_FISCAL/2026".into(), "2026_0123_DEFIS_RECIBO.PDF".into())
+        );
+    }
+
+    #[test]
+    fn propor_diz_o_que_falta() {
+        let de = "0123 - X/80_ATENDIMENTO/a.pdf";
+        assert!(proposta(0, de, &[]).unwrap_err().contains("Tipo de arquivo"));
+        let e = proposta(0, de, &[("tipo_arquivo", "DAS")]).unwrap_err();
+        assert!(e.contains("Documento") && e.contains("Competência"), "{e}");
+        // Guia mensal só com o ano: não há como achar a pasta do mês.
+        let e = proposta(0, de, &[("tipo_arquivo", "DAS"), ("documento", "GUIA"), ("competencia", "2026")])
+            .unwrap_err();
+        assert!(e.contains("Competência"), "{e}");
+        let e = proposta(0, de, &[("tipo_arquivo", "ESOCIAL"), ("documento", "RECIBO"), ("competencia", "2026-11")])
+            .unwrap_err();
+        assert!(e.contains("Natureza"), "{e}");
+    }
+
+    #[test]
+    fn propor_escolhe_o_destino_pela_ficha() {
+        let de = "0123 - X/80_ATENDIMENTO/a.pdf";
+        let parcel = |doc| {
+            proposta(0, de, &[("tipo_arquivo", "PARCEL-RFB"), ("documento", doc), ("competencia", "2026-11")])
+                .unwrap()
+                .0
+        };
+        assert_eq!(parcel("GUIA"), "20_FISCAL/2026/2026-11");
+        assert_eq!(parcel("RECIBO"), "60_FISCO_CERTIDOES");
+        let e = proposta(
+            0,
+            de,
+            &[("tipo_arquivo", "ESOCIAL"), ("documento", "RECIBO"), ("competencia", "2026-11"), ("natureza", "Periódico")],
+        );
+        assert_eq!(e.unwrap().0, "30_DP_FOLHA/2026/2026-11");
+    }
+
+    #[test]
+    fn propor_certificado_e_excecoes() {
+        assert_eq!(
+            proposta(0, "0123 - X/80_ATENDIMENTO/cert.pfx", &[("tipo_arquivo", "CERTIFICADO-A1"), ("validade", "2027-05-10")])
+                .unwrap()
+                .1,
+            "0123_CERTIFICADO-A1_VAL-2027-05.pfx"
+        );
+        let das = [("tipo_arquivo", "DAS"), ("documento", "GUIA"), ("competencia", "2026-11")];
+        assert!(proposta(0, "0123 - X/_LEGADO/a.pdf", &das).is_err());
+        assert!(proposta(0, "##01_ENTRADA_GERAL/a.pdf", &das).is_err());
+        assert!(proposta(0, "a.pdf", &das).is_err());
+    }
+
+    #[test]
+    fn propor_na_biblioteca_mantem_a_subpasta() {
+        let v = [("tipo_arquivo", "NORMA"), ("especie", "LC"), ("numero", "214"), ("ano", "2025"), ("titulo", "Reforma")];
+        assert_eq!(
+            proposta(1, "Normas/Federais/lc214.pdf", &v).unwrap(),
+            ("Normas/Federais".into(), "LC-214-2025 - Reforma.pdf".into())
+        );
+        assert_eq!(proposta(1, "Cartilhas/lc214.pdf", &v).unwrap().0, "Normas");
+    }
     use std::path::PathBuf;
 
     fn pj() -> EsquemaCompilado {

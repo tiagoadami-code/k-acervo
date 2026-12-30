@@ -284,9 +284,15 @@ Cada fase só começa quando a anterior está em uso real. **Comece pela Fase 1 
 | Tema | Decisão | Motivo |
 | --- | --- | --- |
 | Parar a varredura (versão 0.19.0) | Botão "Parar varredura" na tela Pastas vigiadas; vale também para a varredura automática ao abrir o app e para as que esperam a vez. O que já foi lido fica no catálogo e nada é marcado como ausente; "Varrer de novo" continua sem reler esses arquivos. As atualizações curtas do vigia (só algumas subpastas) não param. No código, toda função chamada pela tela que usa o catálogo é `command(async)`, para a janela não travar enquanto a varredura o ocupa | Pastas grandes demoram, e a pessoa precisa poder interromper sem perder o que já foi feito |
+| Início da Fase 2 | Autorizado pelo dono, com a Fase 1 em uso nas pastas reais. Ordem: 10 histórico e desfazer; 11 caixa de entrada; 12 reconhecimento pelo conteúdo; 13 OCR; 14 fora do padrão e duplicados; 15 painel | Passos pequenos, um por versão |
+| Renomear e mover (Passo 10, versão 0.20.0) | Botão na ficha: o nome e a pasta vêm da ficha salva, com antes e depois e confirmação. Nunca substitui um arquivo (no Windows, `MoveFileExW` sem a opção de substituir). `_LEGADO`, XML de nota e gavetas `##` são recusados. Pasta livre do esquema (`{*}`, ex.: banco): a pessoa escolhe entre as que existem. As pastas criadas ficam ao desfazer | Base de toda a Fase 2 |
+| Histórico das operações | No catálogo (tabela `operacao`), só no computador que fez a operação. É anotado antes de mexer no arquivo; uma operação interrompida é acertada ao abrir o app | Escolha do dono: mais simples e sem conflito de sincronização |
+| Caixa de entrada de Clientes PJ | `##01_ENTRADA_GERAL`; o local fica escrito no esquema de cada gabinete | A norma interna já prevê a pasta |
+| Identificador da gaveta (Passo 12) | Cadastro da gaveta, com o tipo definido no esquema do gabinete (CNPJ, CPF ou outro) e mais de um valor (filiais). Fontes: lista do Calima, digitação, documento confirmado e documentos já na gaveta, sempre com confirmação. Aceitar CNPJ com letras. Sem cadastro, o app não adivinha | Cliente novo pode não ter cartão CNPJ, e o arquivo pode estar fora do padrão; serve também às gavetas de Pessoa Física |
 
 ## 9. Em aberto (não decidir sozinho; perguntar ao dono)
 
+- Onde guardar o cadastro dos identificadores das gavetas: no catálogo ou num arquivo na raiz do gabinete, que sincroniza (decidir no Passo 12).
 - Validade de alerta de cada tipo de documento do esquema Clientes PJ (ex.: cartão CNPJ).
 - Padrão de nome do acervo Clientes PF / IRPF.
 - Se e como o app se integra ao KontaGED (mesmos códigos de cliente e estrutura de pastas).

@@ -4,6 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import { ask, message, open } from "@tauri-apps/plugin-dialog";
 import TelaCadastro from "./Cadastro";
 import TelaFicha from "./Ficha";
+import Historico from "./Historico";
 import TelaBusca, { type BuscaRef } from "./Busca";
 import Atualizacao from "./Atualizacao";
 import Navegacao, { type Destino } from "./Navegacao";
@@ -135,7 +136,7 @@ function App() {
   const [cadastroDe, setCadastroDe] = useState<string | null>(null);
   const [fichaDe, setFichaDe] = useState<number | null>(null);
   const [buscaAberta, setBuscaAberta] = useState(false);
-  const [tela, setTela] = useState<"navegar" | "pastas">("navegar");
+  const [tela, setTela] = useState<"navegar" | "pastas" | "historico">("navegar");
   const [destino, setDestino] = useState<Destino | null>(null);
   // Visão aberta na busca para editar; e um contador que muda quando as visões mudam.
   const [visaoNaBusca, setVisaoNaBusca] = useState<Visao | null>(null);
@@ -391,6 +392,9 @@ function App() {
           <button className={tela === "pastas" ? "ativa" : ""} onClick={() => setTela("pastas")}>
             Pastas vigiadas
           </button>
+          <button className={tela === "historico" ? "ativa" : ""} onClick={() => setTela("historico")}>
+            Histórico
+          </button>
         </nav>
         {/* Caminho ativo da Navegar (Gabinete › Gaveta › pasta), desenhado pela própria Navegar. */}
         <div className="topo-caminho" ref={setSlotCaminho} />
@@ -450,6 +454,17 @@ function App() {
           </>
         )}
 
+        {tela === "historico" && (
+          <Historico
+            versao={versaoCatalogo}
+            onMudou={() => {
+              setVersaoCatalogo((v) => v + 1);
+              atualizarListas();
+              if (selecionadaRef.current) carregarDocumentos(selecionadaRef.current);
+            }}
+          />
+        )}
+
         {tela === "pastas" && (
         <>
         <section className="cartao">
@@ -460,9 +475,9 @@ function App() {
             </button>
           </div>
           <p className="aviso">
-            Use uma <strong>pasta de teste com cópias</strong> dos documentos. O app só lê os
-            arquivos: nada é movido, renomeado ou apagado. Mudanças nas pastas vigiadas entram no
-            catálogo sozinhas, poucos segundos depois.
+            O app só lê os arquivos destas pastas. Um documento só é renomeado ou movido pela ficha
+            dele, <strong>com a sua confirmação</strong>, e nenhum é apagado. Mudanças nas pastas
+            vigiadas entram no catálogo sozinhas, poucos segundos depois.
           </p>
           {info && <LinhaConteudo info={info} lendo={lendo} />}
 

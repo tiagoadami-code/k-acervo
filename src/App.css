@@ -2393,3 +2393,62 @@ code {
     display: none;
   }
 }
+
+/* Renomear e mover (na ficha) e Histórico */
+.renomear {
+  margin-bottom: 1rem;
+  border-color: var(--destaque);
+}
+
+.tabela-renomear,
+.tabela-historico {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.tabela-renomear th,
+.tabela-renomear td,
+.tabela-historico th,
+.tabela-historico td {
+  padding: 0.4rem 0.5rem;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--borda-suave);
+  overflow-wrap: anywhere;
+}
+
+.tabela-renomear thead th,
+.tabela-renomear tbody th,
+.tabela-historico th,
+.tabela-historico td:first-child,
+.tabela-historico .botoes {
+  white-space: nowrap;
+}
+
+.tabela-renomear td {
+  width: 50%;
+}
+
+.tabela-renomear td.mudou {
+  color: var(--destaque-forte);
+  font-weight: 600;
+}
+
+.tabela-renomear select {
+  max-width: 100%;
+}
+
+.renomear-acoes {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+
+.tabela-historico .caminho {
+  display: block;
+}
+
+.tabela-historico .caminho.depois {
+  color: var(--texto);
+}

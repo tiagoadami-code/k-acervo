@@ -9,6 +9,7 @@ mod ficha;
 mod gabinete;
 mod navegacao;
 mod nomes_antigos;
+mod operacao;
 mod tolerancia;
 mod previa;
 mod varredura;
@@ -371,6 +372,69 @@ fn salvar_ficha(
     }
 }
 
+/// Esquema do gabinete do documento, com a pasta raiz.
+fn esquema_do_documento(
+    estado: &Estado,
+    conn: &Connection,
+    documento_id: i64,
+) -> Result<(PathBuf, Arc<esquema::EsquemaCompilado>), String> {
+    let raiz = raiz_do_documento(conn, documento_id)?;
+    match estado.esquemas.obter(&raiz) {
+        gabinete::EstadoEsquema::Carregado(e) => Ok((raiz, e)),
+        gabinete::EstadoEsquema::ComErro(e) => Err(e),
+        gabinete::EstadoEsquema::Sem => Err("Esta pasta não tem esquema.".into()),
+    }
+}
+
+/// Nome e pasta que o documento deve ter, segundo a ficha. Só mostra: nada é alterado.
+#[tauri::command(async)]
+fn propor_arquivo(
+    estado: State<'_, Estado>,
+    documento_id: i64,
+) -> Result<operacao::PropostaArquivo, String> {
+    let conn = estado.conn.lock().map_err(|e| e.to_string())?;
+    let (raiz, esquema) = esquema_do_documento(&estado, &conn, documento_id)?;
+    operacao::propor(&conn, documento_id, &raiz, &esquema)
+}
+
+/// Renomeia e move o documento. A tela só chama depois da confirmação da pessoa, com os
+/// caminhos que ela viu; se a proposta mudou desde então, nada é feito.
+#[tauri::command(async)]
+fn renomear_e_mover(
+    estado: State<'_, Estado>,
+    documento_id: i64,
+    caminho_antes: String,
+    destino: String,
+) -> Result<ficha::Ficha, String> {
+    let mut conn = estado.conn.lock().map_err(|e| e.to_string())?;
+    let (raiz, esquema) = esquema_do_documento(&estado, &conn, documento_id)?;
+    operacao::executar(&mut conn, documento_id, &raiz, &esquema, &caminho_antes, &destino)?;
+    let estado_esquema = estado.esquemas.obter(&raiz);
+    // O arquivo já mudou: uma falha aqui não pode parecer que nada foi feito. A ficha é refeita
+    // na próxima varredura.
+    let _ = gabinete::atualizar_fichas(&mut conn, &raiz, &estado_esquema, Some(&[documento_id]));
+    ficha::montar(&conn, documento_id, &esquema)
+}
+
+/// Histórico das operações com arquivos, da mais recente para a mais antiga.
+#[tauri::command(async)]
+fn listar_operacoes(estado: State<'_, Estado>, limite: i64) -> Result<Vec<operacao::Operacao>, String> {
+    let conn = estado.conn.lock().map_err(|e| e.to_string())?;
+    operacao::listar(&conn, limite).map_err(|e| e.to_string())
+}
+
+/// Desfaz uma operação do histórico (a tela pede confirmação antes).
+#[tauri::command(async)]
+fn desfazer_operacao(estado: State<'_, Estado>, operacao_id: i64) -> Result<(), String> {
+    let mut conn = estado.conn.lock().map_err(|e| e.to_string())?;
+    let vigiadas = catalogo::pastas_vigiadas(&conn).map_err(|e| e.to_string())?;
+    let raiz = operacao::conferir_pasta(&conn, operacao_id, &vigiadas)?;
+    let documento = operacao::desfazer(&mut conn, operacao_id)?;
+    let estado_esquema = estado.esquemas.obter(&raiz);
+    let _ = gabinete::atualizar_fichas(&mut conn, &raiz, &estado_esquema, Some(&[documento]));
+    Ok(())
+}
+
 /// Troca a pasta vigiada pela pasta acima dela (quando a vigiada é uma gaveta): leva o arquivo
 /// de esquema para cima (sem substituir outro) e para de vigiar a pasta. A tela pede confirmação
 /// antes e, em seguida, inclui a pasta acima com `adicionar_pasta`. Devolve a pasta acima e um
@@ -709,7 +773,13 @@ pub fn run() {
             let pasta_dados = app.path().app_data_dir()?;
             std::fs::create_dir_all(&pasta_dados)?;
             let arquivo = pasta_dados.join("catalogo.db");
-            let conn = Arc::new(Mutex::new(catalogo::abrir(&arquivo)?));
+            let mut conn = catalogo::abrir(&arquivo)?;
+            // Uma operação interrompida (queda de energia) é acertada antes de varrer. Uma falha
+            // aqui não impede o app de abrir: ela é tentada de novo na próxima vez.
+            if let Err(e) = operacao::recuperar(&mut conn) {
+                eprintln!("Operações interrompidas não conferidas: {e}");
+            }
+            let conn = Arc::new(Mutex::new(conn));
 
             let esquemas: Arc<gabinete::Esquemas> = Arc::default();
             // Leitura do conteúdo em segundo plano. O PDFium (pdfium.dll) é instalado junto
@@ -776,7 +846,11 @@ pub fn run() {
             salvar_cadastro,
             desfazer_cadastro,
             ler_ficha,
-            salvar_ficha
+            salvar_ficha,
+            propor_arquivo,
+            renomear_e_mover,
+            listar_operacoes,
+            desfazer_operacao
         ])
         .run(tauri::generate_context!())
         .expect("erro ao iniciar o K-Acervo");
