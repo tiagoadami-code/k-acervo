@@ -549,6 +549,22 @@ impl EsquemaCompilado {
                 }
             }
 
+            // O ano e o mês da pasta precisam bater com a data do documento.
+            if let (Some(t), Some(d)) = (tipo, &destino) {
+                let codigo = t.data_que_vale.as_deref().unwrap_or("competencia");
+                let data = candidato.iter().find(|(f, _)| f == codigo).map(|(_, v)| v.clone());
+                if let Some((data, certa)) =
+                    data.and_then(|v| pasta_da_data(&d.pasta, pastas_no_gaveta, &v).map(|c| (v, c)))
+                {
+                    let nome = self.detalhe(codigo).map_or(codigo, |d| d.nome.as_str());
+                    return Classificacao {
+                        valores: candidato,
+                        situacao: Situacao::ForaDoLugar,
+                        motivo: format!("{nome} {data}: deveria estar em {certa}"),
+                    };
+                }
+            }
+
             return match (tipo, destino) {
                 (Some(_), Some(_)) => Classificacao {
                     valores: candidato,
@@ -720,7 +736,9 @@ impl EsquemaCompilado {
         };
         let partes: Vec<&str> = destino.pasta.split(['\\', '/']).filter(|p| !p.is_empty()).collect();
         let mut subpasta = Vec::new();
-        let destino_pastas = if na_atual.is_some() && partes.contains(&"**") {
+        let data_certa =
+            valor(data_que_vale).is_none_or(|v| pasta_da_data(&destino.pasta, &pastas, v).is_none());
+        let destino_pastas = if na_atual.is_some() && data_certa && partes.contains(&"**") {
             pastas.clone()
         } else {
             let mut saida = Vec::new();
@@ -1316,6 +1334,27 @@ pub fn pasta_casa(padrao: &str, pastas: &[String]) -> bool {
     casa_partes(&partes, pastas)
 }
 
+/// As pastas de ano e de mês estão diferentes da data do documento? Devolve a pasta certa.
+/// Compara só o que os dois têm: uma data com o ano só não é comparada com o mês da pasta.
+fn pasta_da_data(padrao: &str, pastas: &[String], data: &str) -> Option<String> {
+    let mut certa = pastas.to_vec();
+    let partes = padrao.split(['\\', '/']).filter(|p| !p.is_empty());
+    // Depois de "**" ou de uma subpasta opcional, não se sabe qual pasta corresponde a qual.
+    for (parte, pasta) in partes.take_while(|p| *p != "**" && !p.starts_with('[')).zip(&mut certa) {
+        let tamanho = match parte {
+            "{AAAA}" => 4,
+            "{AAAA-MM}" => 7,
+            _ => continue,
+        };
+        match (data.get(..tamanho), data.get(..4)) {
+            (Some(d), _) => *pasta = d.to_string(),
+            (None, Some(ano)) if !pasta.starts_with(ano) => *pasta = ano.to_string(),
+            _ => {}
+        }
+    }
+    (certa != pastas).then(|| certa.join("\\"))
+}
+
 fn casa_partes(padrao: &[&str], pastas: &[String]) -> bool {
     match padrao.split_first() {
         None => pastas.is_empty(),
@@ -1339,9 +1378,9 @@ fn casa_uma(padrao: &str, pasta: &str) -> bool {
         "{AAAA}" => pasta.len() == 4 && so_digitos(pasta),
         "{AAAA-MM}" => {
             pasta.len() == 7
-                && so_digitos(&pasta[..4])
-                && &pasta[4..5] == "-"
-                && matches!(pasta[5..].parse::<u32>(), Ok(1..=12))
+                && pasta.split_once('-').is_some_and(|(ano, mes)| {
+                    ano.len() == 4 && so_digitos(ano) && so_digitos(mes) && matches!(mes.parse::<u32>(), Ok(1..=12))
+                })
         }
         literal => normalizar(literal) == normalizar(pasta),
     }
@@ -1637,6 +1676,30 @@ mod testes {
         assert_eq!(termo_errado.situacao, Situacao::ForaDoLugar);
         let termo = p.classificar(&caminho(r"0123 - X\60_FISCO_CERTIDOES\2026-03_0123_PARCEL-PGFN_RECEB_TERMO.pdf"));
         assert_eq!(termo.situacao, Situacao::NoPadrao, "{}", termo.motivo);
+    }
+
+    #[test]
+    fn ano_e_mes_da_pasta_conferem_com_a_data() {
+        let e = pj();
+        let c = |p: &str| e.classificar(&caminho(&format!(r"0123 - X\{p}")));
+        let r = c(r"20_FISCAL\2026\2026-10\2026-11_0123_DAS_GUIA.pdf");
+        assert_eq!(r.situacao, Situacao::ForaDoLugar);
+        assert_eq!(r.motivo, r"Competência 2026-11: deveria estar em 20_FISCAL\2026\2026-11");
+        assert_eq!(valor(&r, "competencia"), Some("2026-11"), "a ficha continua preenchida");
+        assert_eq!(c(r"20_FISCAL\2026\2026-11\2026-11_0123_DAS_GUIA.pdf").situacao, Situacao::NoPadrao);
+        assert_eq!(c(r"20_FISCAL\2025\2026-11\2026-11_0123_DAS_GUIA.pdf").situacao, Situacao::ForaDoLugar);
+        // Pasta só de ano: o mês do nome não importa. A pasta livre (banco) fica como está.
+        assert_eq!(c(r"40_BANCOS\ITAU - 1\2026\2026-10_0123_EXTRATO_RECEB.ofx").situacao, Situacao::NoPadrao);
+        assert!(c(r"40_BANCOS\ITAU - 1\2025\2026-10_0123_EXTRATO_RECEB.ofx").motivo.ends_with(r"40_BANCOS\ITAU - 1\2026"));
+        // Só o ano no nome: não se compara com o mês da pasta.
+        assert_eq!(c(r"20_FISCAL\2026\2026-11\2026_0123_DAS_GUIA.pdf").situacao, Situacao::NoPadrao);
+        assert_eq!(c(r"20_FISCAL\2025\2025-11\2026_0123_DAS_GUIA.pdf").situacao, Situacao::ForaDoLugar);
+        // Renomear e mover propõe a pasta que o motivo indica.
+        let v = [("tipo_arquivo", "DAS"), ("documento", "GUIA"), ("competencia", "2026-11")];
+        let p = proposta(0, "0123 - X/20_FISCAL/2026/2026-10/2026-11_0123_DAS_GUIA.pdf", &v).unwrap();
+        assert_eq!(p.0, "20_FISCAL/2026/2026-11");
+        // Nome de pasta com acento no lugar do mês não interrompe a leitura.
+        assert!(!pasta_casa("{AAAA-MM}", &["NOTÍAS".into()]));
     }
 
     #[test]
