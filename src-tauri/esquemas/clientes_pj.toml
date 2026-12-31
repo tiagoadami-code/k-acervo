@@ -12,7 +12,7 @@
 [gabinete]
 codigo = "clientes_pj"
 nome = "Clientes PJ"
-versao_esquema = 1
+versao_esquema = 2
 descricao = "Clientes da contabilidade (Norma interna de pastas e nomes, v1.9)"
 
 [gaveta]
@@ -20,6 +20,7 @@ nome = "Cliente"
 padrao_pasta = "{codigo} - {nome}"   # ex.: 0123 - EMPRESA EXEMPLO
 digitos_codigo = 4                   # código do cliente no Calima
 especiais = "##"                     # ##00_MODELOS, ##01_ENTRADA_GERAL...: fora do painel
+identificador = "cnpj"               # cnpj | cpf | outro; os valores ficam em k-acervo.gavetas.toml
 
 [caixa_entrada]                      # onde chegam os arquivos ainda não arquivados
 pasta = "##01_ENTRADA_GERAL"
@@ -146,6 +147,7 @@ motivo = "XML de nota fiscal mantém o nome original (chave de acesso)"
 
 # ============================== Tipos de arquivo (tipo_arquivo) ==============================
 # Cada código tem um destino (pasta). data_que_vale: "competencia" (padrão) ou "data".
+# periodicidade: "anual" = a data do nome é só o ano; "mensal" = ano e mês. Sem ela, valem os dois.
 # reconhecer: textos que identificam o documento (usados na Fase 2).
 # validade: em aberto — definir com o dono do projeto.
 
@@ -276,12 +278,14 @@ fixos = { natureza = "Periódico" }
 codigo = "ECD"
 nome = "ECD"
 pasta = '10_CONTABIL\{AAAA}'
+periodicidade = "anual"
 fixos = { natureza = "Periódico" }
 
 [[tipo_arquivo]]
 codigo = "ECF"
 nome = "ECF"
 pasta = '10_CONTABIL\{AAAA}'
+periodicidade = "anual"
 fixos = { natureza = "Periódico" }
 
 [[tipo_arquivo]]
@@ -455,12 +459,14 @@ fixos = { natureza = "Periódico" }
 codigo = "DEFIS"
 nome = "DEFIS"
 pasta = '20_FISCAL\{AAAA}'
+periodicidade = "anual"
 fixos = { natureza = "Periódico" }
 
 [[tipo_arquivo]]
 codigo = "DIMOB"
 nome = "DIMOB"
 pasta = '20_FISCAL\{AAAA}'
+periodicidade = "anual"
 fixos = { natureza = "Periódico" }
 
 # ---------- 30_DP_FOLHA ----------

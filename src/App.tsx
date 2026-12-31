@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { ask, message, open } from "@tauri-apps/plugin-dialog";
 import TelaCadastro from "./Cadastro";
+import TelaGavetas from "./Gavetas";
 import TelaFicha from "./Ficha";
 import Entrada from "./Entrada";
 import Historico from "./Historico";
@@ -33,6 +34,7 @@ type PastaVigiada = {
   situacao: "vigiando" | "erro" | "parada";
   erro: string | null;
   gabinete: string | null;
+  nome_gaveta: string | null;
   erro_esquema: string | null;
   aviso_esquema: string | null;
   situacoes: Record<string, number>;
@@ -135,6 +137,7 @@ function App() {
   const [filtroSituacao, setFiltroSituacao] = useState<string>("");
   const [rotulos, setRotulos] = useState<Rotulos | null>(null);
   const [cadastroDe, setCadastroDe] = useState<string | null>(null);
+  const [gavetasDe, setGavetasDe] = useState<string | null>(null);
   const [fichaDe, setFichaDe] = useState<number | null>(null);
   const [buscaAberta, setBuscaAberta] = useState(false);
   const [tela, setTela] = useState<"navegar" | "entrada" | "pastas" | "historico">("navegar");
@@ -593,6 +596,15 @@ function App() {
                         <Icone nome="ajustes" tamanho={14} /> Cadastro do esquema…
                       </button>
                     )}
+                    {p.nome_gaveta && (
+                      <button
+                        className="secundario"
+                        title="CNPJ, CPF ou outro identificador de cada gaveta"
+                        onClick={() => setGavetasDe(p.caminho)}
+                      >
+                        <Icone nome="etiqueta" tamanho={14} /> Cadastro das gavetas…
+                      </button>
+                    )}
                     {!p.gabinete && !p.erro_esquema && aplicandoEm !== p.caminho && (
                       <button className="secundario" onClick={() => setAplicandoEm(p.caminho)}>
                         <Icone nome="ajustes" tamanho={14} /> Aplicar esquema…
@@ -811,6 +823,8 @@ function App() {
         </>
         )}
       </main>
+
+      {gavetasDe && <TelaGavetas raiz={gavetasDe} onFechar={() => setGavetasDe(null)} />}
 
       {cadastroDe && (
         <TelaCadastro

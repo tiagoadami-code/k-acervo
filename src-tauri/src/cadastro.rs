@@ -56,6 +56,9 @@ pub struct TipoCadastro {
     /// Detalhe que recebe a data do nome. Vazio = padrão (competência).
     #[serde(default)]
     pub data_que_vale: String,
+    /// "mensal", "anual" ou vazio (vale o que o nome tiver).
+    #[serde(default)]
+    pub periodicidade: String,
     #[serde(default)]
     pub validade: String,
 }
@@ -164,6 +167,7 @@ pub fn ler(texto: &str) -> Result<Lido, String> {
                 descricao: t.descricao.clone(),
                 destinos,
                 data_que_vale: t.data_que_vale.clone().unwrap_or_default(),
+                periodicidade: t.periodicidade.map(|p| p.codigo().to_string()).unwrap_or_default(),
                 validade: t.validade.clone(),
             }
         })
@@ -314,6 +318,13 @@ pub fn aplicar(texto: &str, novo: &CadastroEditado) -> Result<(String, Vec<Strin
                     mudancas.push(format!(
                         "Tipo {rotulo}: data que vale → {}",
                         if t.data_que_vale.is_empty() { "padrão" } else { &t.data_que_vale }
+                    ));
+                }
+                if antes.periodicidade != t.periodicidade {
+                    definir(tabela, "periodicidade", texto_opcional(&t.periodicidade));
+                    mudancas.push(format!(
+                        "Tipo {rotulo}: periodicidade → {}",
+                        if t.periodicidade.is_empty() { "não definida" } else { &t.periodicidade }
                     ));
                 }
                 if antes.validade != t.validade {
@@ -633,6 +644,9 @@ fn tabela_tipo(tp: &TipoCadastro) -> Table {
     if !tp.data_que_vale.is_empty() {
         t.insert("data_que_vale", tp.data_que_vale.as_str().into());
     }
+    if !tp.periodicidade.is_empty() {
+        t.insert("periodicidade", tp.periodicidade.as_str().into());
+    }
     t.insert("validade", tp.validade.as_str().into());
     t
 }
@@ -674,7 +688,7 @@ fn copias_da_pasta(raiz: &Path, copias: &Path) -> Vec<PathBuf> {
     lista
 }
 
-fn guardar_copia(raiz: &Path, copias: &Path, texto: &str, sufixo: &str) -> Result<(), String> {
+pub fn guardar_copia(raiz: &Path, copias: &Path, texto: &str, sufixo: &str) -> Result<(), String> {
     std::fs::create_dir_all(copias)
         .map_err(|e| format!("Não foi possível criar a pasta de cópias: {e}"))?;
     let arquivo = copias.join(format!("{}-{:015}{sufixo}", prefixo_copias(raiz), agora()));
@@ -737,6 +751,9 @@ fn com_caixa_entrada(texto: &str, pasta: &str) -> Result<String, String> {
     Ok(novo)
 }
 
+/// Modelos em que a versão nova trocou as pastas de destino e incluiu tipos.
+const MODELOS_COM_PASTAS_NOVAS: &[&str] = &["biblioteca"];
+
 /// O modelo que vem com o app é mais novo que este esquema? Devolve o texto atualizado e o que
 /// muda: a pasta de cada tipo do modelo e os tipos que faltam. O resto fica como está.
 pub fn atualizacao_do_modelo(texto: &str) -> Result<Option<(String, Vec<String>)>, String> {
@@ -748,6 +765,8 @@ pub fn atualizacao_do_modelo(texto: &str) -> Result<Option<(String, Vec<String>)
     if atual.gabinete.versao_esquema >= versao {
         return Ok(None);
     }
+    // Só nos modelos cujas pastas mudaram: nos outros, uma pasta diferente é escolha do dono.
+    let pastas_novas = MODELOS_COM_PASTAS_NOVAS.contains(&atual.gabinete.codigo.as_str());
     let (_, detalhes, tipos_modelo, _) = ler(modelo)?;
     let (_, _, tipos, _) = ler(texto)?;
     let mostrar = |pasta: &str| {
@@ -764,6 +783,16 @@ pub fn atualizacao_do_modelo(texto: &str) -> Result<Option<(String, Vec<String>)
         atualizado.parse().map_err(|e| format!("Erro no arquivo de esquema: {e}"))?;
     let mut mudancas = Vec::new();
     for t in &tipos_modelo {
+        if let (Some(x), false) = (tipos.iter().find(|x| x.codigo == t.codigo), t.periodicidade.is_empty()) {
+            if x.periodicidade.is_empty() {
+                let tabela = tabela_mut(&mut doc, "tipo_arquivo", &t.codigo)?;
+                definir(tabela, "periodicidade", Some(t.periodicidade.as_str().into()));
+                mudancas.push(format!("{}: tipo {} (a data do nome segue isso)", x.nome, t.periodicidade));
+            }
+        }
+        if !pastas_novas {
+            continue;
+        }
         // Os tipos com várias pastas dependem de condições: não se atualizam por aqui.
         let [novo] = t.destinos.as_slice() else { continue };
         match tipos.iter().find(|x| x.codigo == t.codigo) {
@@ -780,8 +809,20 @@ pub fn atualizacao_do_modelo(texto: &str) -> Result<Option<(String, Vec<String>)
             }
         }
     }
-    let pastas = EsquemaCompilado::de_texto(modelo)?.esquema.modelo_pastas.pastas;
-    if let Some(t) = doc.get_mut("modelo_pastas").and_then(Item::as_table_mut) {
+    let modelo = EsquemaCompilado::de_texto(modelo)?.esquema;
+    if let (Some(g), Some(id)) = (&atual.gaveta, modelo.gaveta.as_ref().and_then(|g| g.identificador)) {
+        if g.identificador.is_none() {
+            let codigo = serde_json::to_value(id).ok().and_then(|v| v.as_str().map(String::from)).unwrap_or_default();
+            if let Some(t) = doc.get_mut("gaveta").and_then(Item::as_table_mut) {
+                definir(t, "identificador", Some(codigo.as_str().into()));
+                mudancas.push(format!("{}: reconhecido pelo {} no texto do documento", g.nome, codigo.to_uppercase()));
+            }
+        }
+    }
+    let pastas = modelo.modelo_pastas.pastas;
+    if !pastas_novas {
+        // As pastas do dono ficam como estão.
+    } else if let Some(t) = doc.get_mut("modelo_pastas").and_then(Item::as_table_mut) {
         definir(t, "pastas", Some(lista_formatada(&pastas)));
     }
     if let Some(t) = doc.get_mut("gabinete").and_then(Item::as_table_mut) {
@@ -853,6 +894,15 @@ mod testes {
         assert!(c.valores.contains(&("tipo_arquivo".into(), "CURSO".into())), "{c:?}");
         assert!(atualizacao_do_modelo(&novo).unwrap().is_none(), "só uma vez");
         assert!(atualizacao_do_modelo(MODELOS[0].2).unwrap().is_none());
+
+        // Clientes PJ: só a periodicidade e o identificador; as pastas do dono não mudam.
+        let pj = lf(include_str!("../testes/clientes_pj_nomes_antigos.toml")).replace(r"20_FISCAL\{AAAA}'", r"21_FISCAL\{AAAA}'");
+        let (novo_pj, m) = atualizacao_do_modelo(&pj).unwrap().unwrap();
+        assert_eq!(m.len(), 5, "{m:?}");
+        assert_eq!(m[4], "Cliente: reconhecido pelo CNPJ no texto do documento");
+        assert!(novo_pj.contains(r"21_FISCAL\{AAAA}'"));
+        assert_eq!(EsquemaCompilado::de_texto(&novo_pj).unwrap().formato_da_data("DEFIS").unwrap().1, "AAAA");
+        assert!(atualizacao_do_modelo(&novo_pj).unwrap().is_none());
 
         let raiz = tempfile::tempdir().unwrap();
         let copias = tempfile::tempdir().unwrap();
@@ -975,6 +1025,7 @@ mod testes {
             descricao: String::new(),
             destinos: vec![DestinoCadastro { pasta: r"Podcasts\**".into(), condicao: String::new() }],
             data_que_vale: String::new(),
+            periodicidade: String::new(),
             validade: String::new(),
         });
         let (novo, mudancas) = aplicar(texto, &e).unwrap();

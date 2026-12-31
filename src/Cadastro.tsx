@@ -21,6 +21,7 @@ type TipoCadastro = {
   descricao: string;
   destinos: DestinoCadastro[];
   data_que_vale: string;
+  periodicidade: string;
   validade: string;
 };
 type Abreviacao = { sigla: string; significado: string };
@@ -249,6 +250,7 @@ export default function TelaCadastro({ pasta, onFechar, onSalvo }: Props) {
         descricao: "",
         destinos: [{ pasta: pastaDestino, condicao: "" }],
         data_que_vale: "",
+        periodicidade: "",
         validade: "",
       },
     ]);
@@ -640,6 +642,7 @@ export default function TelaCadastro({ pasta, onFechar, onSalvo }: Props) {
                     <th>Nome</th>
                     <th>Pasta de destino</th>
                     <th>Data que vale</th>
+                    <th title="Anual: a data do nome é só o ano. Mensal: ano e mês.">Periodicidade</th>
                     <th>Validade</th>
                     <th>Documentos</th>
                     <th></th>
@@ -685,6 +688,17 @@ export default function TelaCadastro({ pasta, onFechar, onSalvo }: Props) {
                           {detalhesDeData.map((f) => (
                             <option key={f.codigo} value={f.codigo}>{f.nome}</option>
                           ))}
+                        </select>
+                      </td>
+                      <td>
+                        <select
+                          aria-label={`Periodicidade de ${t.codigo}`}
+                          value={t.periodicidade}
+                          onChange={(e) => mudarTipo(t.codigo, { periodicidade: e.target.value })}
+                        >
+                          <option value="">—</option>
+                          <option value="mensal">Mensal</option>
+                          <option value="anual">Anual</option>
                         </select>
                       </td>
                       <td>

@@ -887,6 +887,11 @@ code {
   vertical-align: top;
 }
 
+.tabela-gavetas td:first-child {
+  width: 45%;
+  padding-top: 0.5rem;
+}
+
 .tabela-tipos td.codigo {
   font-family: var(--fonte-mono);
   white-space: nowrap;

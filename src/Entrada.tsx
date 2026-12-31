@@ -34,7 +34,7 @@ type Aberto = {
   copia_de: string | null;
 };
 type Conferencia = {
-  campos: { codigo: string; obrigatorio: boolean }[];
+  campos: { codigo: string; obrigatorio: boolean; formato: string | null }[];
   proposta: Proposta | null;
   falta: string | null;
 };
@@ -313,7 +313,7 @@ function Formulario({ caixa, arquivo, onArquivado }: PropsForm) {
     }
   }
 
-  function campo(codigo: string) {
+  function campo(codigo: string, formato?: string | null) {
     const d = detalhe(codigo);
     const valor = valores[codigo] ?? "";
     // Detalhe que dá nome à pasta do primeiro nível: as que existem, ou uma nova.
@@ -369,7 +369,7 @@ function Formulario({ caixa, arquivo, onArquivado }: PropsForm) {
       <>
         <input
           value={valor}
-          placeholder={DICAS[d?.tipo ?? "texto"] ?? "Digite ou escolha"}
+          placeholder={formato ?? DICAS[d?.tipo ?? "texto"] ?? "Digite ou escolha"}
           list={d?.opcoes.length ? `opcoes-${codigo}` : undefined}
           onChange={(e) => definir(codigo, e.target.value)}
         />
@@ -429,7 +429,7 @@ function Formulario({ caixa, arquivo, onArquivado }: PropsForm) {
                   {detalhe(c.codigo)?.nome ?? c.codigo}
                   {c.obrigatorio ? " *" : <small> (opcional)</small>}
                 </span>
-                {campo(c.codigo)}
+                {campo(c.codigo, c.formato)}
               </label>
             ))}
           </>
@@ -477,7 +477,7 @@ function AtualizarEsquema({ caixa, onFeito, onErro }: PropsAtualizar) {
   async function atualizar() {
     const ok = await ask(
       `Atualizar o esquema de ${caixa.gabinete}?\n\n` +
-        "• As pastas de destino mudam no arquivo k-acervo.esquema.toml (dá para desfazer no Cadastro do esquema).\n" +
+        "• O arquivo k-acervo.esquema.toml recebe as mudanças listadas na tela (dá para desfazer no Cadastro do esquema).\n" +
         "• Nenhum documento é movido e nenhuma pasta é criada agora.\n\n" +
         "Se outros computadores usam este gabinete, atualize antes o K-Acervo neles.",
       { title: "Atualizar o esquema?", kind: "warning", okLabel: "Atualizar", cancelLabel: "Cancelar" },
@@ -492,7 +492,7 @@ function AtualizarEsquema({ caixa, onFeito, onErro }: PropsAtualizar) {
   }
   return (
     <section className="cartao entrada-definir entrada-atualizar">
-      <h2>{caixa.gabinete}: há uma atualização das pastas do esquema</h2>
+      <h2>{caixa.gabinete}: há uma atualização do esquema</h2>
       <details>
         <summary>Ver o que muda ({caixa.atualizacao.length})</summary>
         <ul>

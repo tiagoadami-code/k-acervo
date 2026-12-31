@@ -8,6 +8,7 @@ mod entrada;
 mod esquema;
 mod ficha;
 mod gabinete;
+mod gavetas;
 mod navegacao;
 mod nomes_antigos;
 mod operacao;
@@ -50,6 +51,8 @@ struct PastaVigiada {
     erro: Option<String>,
     /// Nome do gabinete, se a pasta tem esquema.
     gabinete: Option<String>,
+    /// Nome da gaveta no esquema (ex.: "Cliente"), se o gabinete tem gavetas.
+    nome_gaveta: Option<String>,
     erro_esquema: Option<String>,
     /// Aviso sobre o esquema (ex.: a pasta vigiada parece ser uma gaveta).
     aviso_esquema: Option<String>,
@@ -105,6 +108,10 @@ fn listar_pastas_vigiadas(estado: State<'_, Estado>) -> Result<Vec<PastaVigiada>
                 None => ("parada", None),
             };
             let raiz = std::path::Path::new(&caminho);
+            let nome_gaveta = match estado.esquemas.obter(raiz) {
+                gabinete::EstadoEsquema::Carregado(e) => e.nome_gaveta().map(str::to_string),
+                _ => None,
+            };
             let (gabinete, erro_esquema, aviso_esquema) = match estado.esquemas.obter(raiz) {
                 gabinete::EstadoEsquema::Sem => (None, None, None),
                 gabinete::EstadoEsquema::Carregado(e) => {
@@ -121,6 +128,7 @@ fn listar_pastas_vigiadas(estado: State<'_, Estado>) -> Result<Vec<PastaVigiada>
                 situacao,
                 erro,
                 gabinete,
+                nome_gaveta,
                 erro_esquema,
                 aviso_esquema,
                 situacoes,
@@ -327,6 +335,57 @@ fn salvar_cadastro(
 fn desfazer_cadastro(estado: State<'_, Estado>, pasta: String) -> Result<(), String> {
     cadastro::desfazer(std::path::Path::new(&pasta), &pasta_copias(&estado))?;
     reler_esquema(estado, pasta)
+}
+
+/// Esquema de uma pasta vigiada (raiz de gabinete).
+fn esquema_da_raiz(
+    estado: &Estado,
+    raiz: &str,
+) -> Result<std::sync::Arc<esquema::EsquemaCompilado>, String> {
+    {
+        let conn = estado.conn.lock().map_err(|e| e.to_string())?;
+        conferir_pasta_vigiada(&conn, raiz)?;
+    }
+    match estado.esquemas.obter(std::path::Path::new(raiz)) {
+        gabinete::EstadoEsquema::Carregado(e) => Ok(e),
+        gabinete::EstadoEsquema::ComErro(e) => Err(e),
+        gabinete::EstadoEsquema::Sem => Err("Esta pasta não tem esquema.".into()),
+    }
+}
+
+/// Cadastro das gavetas: os identificadores (CNPJ, CPF...) de cada uma.
+#[tauri::command(async)]
+fn ler_gavetas(estado: State<'_, Estado>, raiz: String) -> Result<gavetas::Cadastro, String> {
+    let e = esquema_da_raiz(&estado, &raiz)?;
+    gavetas::ler(std::path::Path::new(&raiz), &e)
+}
+
+#[tauri::command(async)]
+fn salvar_gavetas(
+    estado: State<'_, Estado>,
+    raiz: String,
+    versao: String,
+    gavetas: Vec<gavetas::Registro>,
+) -> Result<(), String> {
+    let e = esquema_da_raiz(&estado, &raiz)?;
+    let copias = pasta_copias(&estado).with_file_name("gavetas_anteriores");
+    gavetas::salvar(std::path::Path::new(&raiz), &e, &copias, &versao, &gavetas)
+}
+
+/// Lê a lista escolhida pela pessoa (CSV) e devolve as linhas para a tela. Nada é gravado.
+#[tauri::command(async)]
+fn importar_gavetas(
+    estado: State<'_, Estado>,
+    raiz: String,
+    arquivo: String,
+) -> Result<Vec<gavetas::Linha>, String> {
+    let e = esquema_da_raiz(&estado, &raiz)?;
+    let tamanho = std::fs::metadata(&arquivo).map_err(|e| format!("Não foi possível ler a lista: {e}"))?.len();
+    if tamanho > 20 * 1024 * 1024 {
+        return Err("O arquivo é grande demais para ser uma lista.".into());
+    }
+    let bytes = std::fs::read(&arquivo).map_err(|e| format!("Não foi possível ler a lista: {e}"))?;
+    gavetas::importar(std::path::Path::new(&raiz), &e, &bytes)
 }
 
 /// Pasta vigiada (raiz do gabinete) que contém o documento, e o caminho dele.
@@ -949,6 +1008,9 @@ pub fn run() {
             listar_entradas,
             definir_caixa_entrada,
             adicionar_entrada,
+            ler_gavetas,
+            salvar_gavetas,
+            importar_gavetas,
             atualizar_esquema,
             abrir_entrada,
             conferir_entrada,

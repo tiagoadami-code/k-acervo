@@ -123,6 +123,12 @@ mod testes {
         t.lines().filter(|l| !l.trim_start().starts_with('#')).map(|l| l.trim_end().to_string()).collect()
     }
 
+    /// Tira do modelo o que entrou na versão 2 (0.24.0).
+    fn sem_novidades(texto: &str) -> String {
+        let linhas = texto.lines().filter(|l| !l.starts_with("identificador =") && !l.starts_with("periodicidade ="));
+        linhas.map(|l| format!("{l}\n")).collect::<String>().replace("versao_esquema = 2", "versao_esquema = 1")
+    }
+
     #[test]
     fn modelos_antigos_viram_os_atuais() {
         // A caixa de entrada entrou no modelo depois da troca de nomes (versão 0.21.0).
@@ -130,7 +136,7 @@ mod testes {
                      pasta = \"##01_ENTRADA_GERAL\"\n\n";
         let pj = MODELOS[0].2.replace("\r\n", "\n");
         assert!(pj.contains(caixa));
-        for (antigo, atual) in [(PJ, pj.replace(caixa, "").as_str()), (BIBLIOTECA, include_str!("../testes/biblioteca_v1.toml"))] {
+        for (antigo, atual) in [(PJ, sem_novidades(&pj.replace(caixa, "")).as_str()), (BIBLIOTECA, include_str!("../testes/biblioteca_v1.toml"))] {
             let novo = atualizar(antigo).unwrap();
             // Linha por linha, só os comentários com os nomes antigos podem ser diferentes.
             assert_eq!(sem_comentarios(&novo), sem_comentarios(atual));

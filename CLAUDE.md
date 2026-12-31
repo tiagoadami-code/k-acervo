@@ -295,11 +295,17 @@ Cada fase só começa quando a anterior está em uso real. **Comece pela Fase 1 
 | Detalhes obrigatórios por tipo (proposta da versão 0.13.1) | Não implementar à parte: a regra de nome e a pasta já dizem o que é exigido ao arquivar. Uma situação "Ficha incompleta" foi dispensada, porque repetiria "Fora do padrão". Detalhes fora do nome (ex.: órgão): decidir no painel (Passo 15) | Avaliação feita com o dono em 30/12/2026 |
 | Identificador da gaveta (Passo 12) | Cadastro da gaveta, com o tipo definido no esquema do gabinete (CNPJ, CPF ou outro) e mais de um valor (filiais). Fontes: lista do Calima, digitação, documento confirmado e documentos já na gaveta, sempre com confirmação. Aceitar CNPJ com letras. Sem cadastro, o app não adivinha | Cliente novo pode não ter cartão CNPJ, e o arquivo pode estar fora do padrão; serve também às gavetas de Pessoa Física |
 | Onde ficam os identificadores das gavetas (Passo 12) | Num arquivo na raiz do gabinete, que sincroniza com as pastas | Escolha do dono: vale em todos os computadores |
-| Tipos anuais de Clientes PJ (Passo 12) | ECD, ECF e DEFIS | Confirmado pelo dono |
+| Tipos anuais de Clientes PJ (Passo 12) | ECD, ECF, DEFIS e DIMOB | Confirmado pelo dono |
+
+### 31/12/2026
+
+| Tema | Decisão | Motivo |
+| --- | --- | --- |
+| Cadastro das gavetas (Passo 12a, versão 0.24.0) | Arquivo `k-acervo.gavetas.toml` na raiz do gabinete (o catálogo e o vigia o ignoram como documento), com `[[gaveta]]`: `gaveta` (código, ou nome da pasta se o gabinete não usa código) e `identificadores`. O tipo vem do esquema: `identificador = "cnpj"`, `"cpf"` ou `"outro"`, em `[gaveta]`. Tela aberta em Pastas vigiadas, com "Importar lista…" (CSV com as colunas Código e CNPJ/CPF, como a relação de empresas do Calima). Os dígitos verificadores são conferidos, o mesmo identificador não pode estar em duas gavetas, e a versão anterior vai para `gavetas_anteriores`, na pasta de dados do app | Escolha do dono: mesmo formato do esquema, editável à mão |
+| Tipos anuais | `periodicidade = "anual"` (ou `"mensal"`) no tipo de arquivo, editável no Cadastro do esquema. Anual: o nome leva só o ano; com o mês, o app recusa ao arquivar e o documento aparece como "Fora do padrão". Sem ela, valem os dois. O modelo Clientes PJ passou a `versao_esquema = 2`; a atualização é oferecida na Caixa de entrada, com confirmação, e não mexe nas pastas nem nos tipos. Versões anteriores à 0.24.0 não leem o esquema atualizado: atualizar todos os computadores antes | Escolha do dono |
 
 ## 9. Em aberto (não decidir sozinho; perguntar ao dono)
 
-- Como marcar no esquema os tipos anuais (apresentar as opções no Passo 12). Hoje o app aceita uma ECD com competência de mês.
 - Validade de alerta de cada tipo de documento do esquema Clientes PJ (ex.: cartão CNPJ).
 - Padrão de nome do acervo Clientes PF / IRPF.
 - Se e como o app se integra ao KontaGED (mesmos códigos de cliente e estrutura de pastas).

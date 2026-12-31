@@ -76,6 +76,41 @@ pub struct ConfigGaveta {
     pub digitos_codigo: Option<usize>,
     /// Prefixo das gavetas especiais (ex.: "##").
     pub especiais: Option<String>,
+    /// O que identifica a gaveta no texto de um documento. Os valores ficam no cadastro das
+    /// gavetas (ver `gavetas`).
+    pub identificador: Option<Identificador>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Identificador {
+    Cnpj,
+    Cpf,
+    Outro,
+}
+
+/// De quanto em quanto tempo há um documento do tipo: decide se o nome leva o mês.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Periodicidade {
+    Mensal,
+    Anual,
+}
+
+impl Periodicidade {
+    pub fn formato(self) -> &'static str {
+        match self {
+            Periodicidade::Mensal => "AAAA-MM",
+            Periodicidade::Anual => "AAAA",
+        }
+    }
+
+    pub fn codigo(self) -> &'static str {
+        match self {
+            Periodicidade::Mensal => "mensal",
+            Periodicidade::Anual => "anual",
+        }
+    }
 }
 
 /// Pasta (a partir da raiz do gabinete) onde chegam os arquivos ainda não arquivados.
@@ -165,6 +200,8 @@ pub struct TipoArquivo {
     pub destino: Vec<Destino>,
     /// Detalhe que recebe a "data que vale" do nome. Padrão: "competencia".
     pub data_que_vale: Option<String>,
+    /// Sem ela, a data do nome pode ter o mês ou só o ano.
+    pub periodicidade: Option<Periodicidade>,
     /// Valores de detalhe que todo documento deste tipo tem (ex.: natureza = Permanente).
     #[serde(default)]
     pub fixos: BTreeMap<String, String>,
@@ -549,6 +586,17 @@ impl EsquemaCompilado {
                 }
             }
 
+            // Um tipo anual não leva o mês no nome, e um mensal não fica só com o ano.
+            if let Some((t, p)) = tipo.and_then(|t| t.periodicidade.map(|p| (t, p))) {
+                let codigo = t.data_que_vale.as_deref().unwrap_or("competencia");
+                let data = candidato.iter().find(|(f, _)| f == codigo).map(|(_, v)| v);
+                if data.is_some_and(|v| v.len() != p.formato().len()) {
+                    let motivo =
+                        format!("{} é {}: no nome, a data deve ser {}", t.codigo, p.codigo(), p.formato());
+                    return Classificacao { valores: candidato, situacao: Situacao::ForaDoPadrao, motivo };
+                }
+            }
+
             // O ano e o mês da pasta precisam bater com a data do documento.
             if let (Some(t), Some(d)) = (tipo, &destino) {
                 let codigo = t.data_que_vale.as_deref().unwrap_or("competencia");
@@ -638,6 +686,12 @@ impl EsquemaCompilado {
             .and_then(|c| self.tipo(c))
             .ok_or("Preencha o Tipo de arquivo na ficha e salve antes de renomear.")?;
         let data_que_vale = tipo.data_que_vale.as_deref().unwrap_or("competencia");
+        if let (Some(p), Some(v)) = (tipo.periodicidade, valor(data_que_vale)) {
+            if v.len() != p.formato().len() {
+                let nome = self.detalhe(data_que_vale).map_or(data_que_vale, |d| d.nome.as_str());
+                return Err(format!("{} é {}: preencha {nome} como {}.", tipo.nome, p.codigo(), p.formato()));
+            }
+        }
         let campo = |detalhe: &str, formato: Option<&str>| -> Result<String, String> {
             let (codigo, texto) = match detalhe {
                 DETALHE_GAVETA => (DETALHE_GAVETA, codigo_gaveta.as_deref()),
@@ -885,6 +939,12 @@ impl EsquemaCompilado {
             .iter()
             .filter_map(|d| campos.get(&d.codigo).map(|o| (d.codigo.clone(), *o)))
             .collect()
+    }
+
+    /// Formato da data do nome, se o tipo tem periodicidade: (detalhe, "AAAA" ou "AAAA-MM").
+    pub fn formato_da_data(&self, tipo: &str) -> Option<(&str, &'static str)> {
+        let t = self.tipo(tipo)?;
+        Some((t.data_que_vale.as_deref().unwrap_or("competencia"), t.periodicidade?.formato()))
     }
 
     /// Lê um nome de arquivo que já segue a regra de nome (ex.: baixado com o nome certo).
@@ -1290,10 +1350,10 @@ fn alternativas<'a>(valores: impl Iterator<Item = &'a str>) -> String {
 #[test]
 fn aviso_quando_a_raiz_e_uma_gaveta() {
     let e = EsquemaCompilado::de_texto(MODELOS[0].2).unwrap();
-    assert!(e.aviso_raiz(Path::new("/teste/0002 - XANZILIO")).is_some());
+    assert!(e.aviso_raiz(Path::new("/teste/0002 - EXEMPLO UM")).is_some());
     assert!(e.aviso_raiz(Path::new("/teste/PESSOA JURIDICA")).is_none());
     let b = EsquemaCompilado::de_texto(MODELOS[1].2).unwrap();
-    assert!(b.aviso_raiz(Path::new("/teste/0002 - XANZILIO")).is_none(), "sem gaveta");
+    assert!(b.aviso_raiz(Path::new("/teste/0002 - EXEMPLO UM")).is_none(), "sem gaveta");
 }
 
 #[test]
@@ -1679,6 +1739,23 @@ mod testes {
     }
 
     #[test]
+    fn tipo_anual_nao_leva_o_mes() {
+        let e = pj();
+        let r = e.classificar(&caminho(r"0123 - X\10_CONTABIL\2026\2026-11_0123_ECD_RECIBO.pdf"));
+        assert_eq!((r.situacao, r.motivo.as_str()), (Situacao::ForaDoPadrao, "ECD é anual: no nome, a data deve ser AAAA"));
+        let r = e.classificar(&caminho(r"0123 - X\10_CONTABIL\2026\2026_0123_ECD_RECIBO.pdf"));
+        assert_eq!(r.situacao, Situacao::NoPadrao, "{}", r.motivo);
+        let com = |data| [("tipo_arquivo", "DIMOB"), ("documento", "RECIBO"), ("competencia", data)];
+        assert!(proposta(0, "0123 - X/a.pdf", &com("2025-12")).unwrap_err().contains("anual"));
+        assert_eq!(
+            proposta(0, "0123 - X/a.pdf", &com("2025")).unwrap(),
+            ("20_FISCAL/2025".into(), "2025_0123_DIMOB_RECIBO.pdf".into())
+        );
+        assert_eq!(e.formato_da_data("ECF"), Some(("competencia", "AAAA")));
+        assert_eq!(e.formato_da_data("DAS"), None);
+    }
+
+    #[test]
     fn ano_e_mes_da_pasta_conferem_com_a_data() {
         let e = pj();
         let c = |p: &str| e.classificar(&caminho(&format!(r"0123 - X\{p}")));
@@ -1725,7 +1802,7 @@ mod testes {
             (r"0123 - X\_LEGADO\2023\qualquer coisa.pdf", "Legado"),
             (r"0123 - X\20_FISCAL\2026\2026-11\NFE\35261112345678000199550010000012341000012345.xml", "XML"),
             (r"##01_ENTRADA_GERAL\scan001.pdf", "especial"),
-            (r"XANZILIO\_LEGADO\README.md", "gaveta"),
+            (r"EXEMPLO UM\_LEGADO\README.md", "gaveta"),
             (r"solto.pdf", "fora de uma gaveta"),
         ] {
             let r = p.classificar(&caminho(c));

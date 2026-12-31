@@ -513,6 +513,7 @@ pub fn deve_ignorar(nome: &str) -> bool {
     let minusculo = nome.to_lowercase();
     NOMES_IGNORADOS.contains(&minusculo.as_str())
         || minusculo == crate::esquema::ARQUIVO_ESQUEMA // configuração do gabinete, não documento
+        || minusculo == crate::gavetas::ARQUIVO_GAVETAS
         || minusculo.starts_with("~$") // arquivo temporário do Office aberto
 }
 
@@ -640,7 +641,7 @@ mod testes {
     #[test]
     fn primeira_varredura_cataloga_e_ignora_controles() {
         let dir = tempfile::tempdir().unwrap();
-        let sub = dir.path().join("0002 - XANZILIO").join("00_PERMANENTE");
+        let sub = dir.path().join("0002 - EXEMPLO UM").join("00_PERMANENTE");
         fs::create_dir_all(&sub).unwrap();
         fs::write(sub.join("20261215-0002-CNPJ.pdf"), "cartao").unwrap();
         fs::write(sub.join("Certidão nº 1 – Ação.pdf"), "certidao").unwrap();
@@ -785,7 +786,7 @@ mod testes {
     fn arquivo_movido_mantem_documento() {
         let dir = tempfile::tempdir().unwrap();
         let antes = dir.path().join("entrada").join("scan001.pdf");
-        let depois = dir.path().join("0002 - XANZILIO").join("20261215-0002-CNPJ.pdf");
+        let depois = dir.path().join("0002 - EXEMPLO UM").join("20261215-0002-CNPJ.pdf");
         fs::create_dir_all(antes.parent().unwrap()).unwrap();
         fs::create_dir_all(depois.parent().unwrap()).unwrap();
         fs::write(&antes, "conteudo do cartao").unwrap();
@@ -967,8 +968,8 @@ mod testes {
     fn movido_entre_pastas_vigiadas_em_qualquer_ordem() {
         for inverter in [false, true] {
             let dir = tempfile::tempdir().unwrap();
-            let x = dir.path().join("XANZILIO");
-            let s = dir.path().join("SOMAMOV");
+            let x = dir.path().join("EXEMPLO UM");
+            let s = dir.path().join("EXEMPLO DOIS");
             fs::create_dir_all(&x).unwrap();
             fs::create_dir_all(&s).unwrap();
             fs::write(x.join("README.md"), "padrao de pastas").unwrap();

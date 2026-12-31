@@ -70,6 +70,8 @@ pub struct Escolha {
 pub struct Campo {
     pub codigo: String,
     pub obrigatorio: bool,
+    /// Formato exigido para a data ("AAAA" ou "AAAA-MM"), se o tipo tem periodicidade.
+    pub formato: Option<&'static str>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -339,10 +341,15 @@ pub fn conferir(
 ) -> Result<Conferencia, String> {
     conferir_na_caixa(conn, id, raiz, esquema)?;
     let tipo = escolha.valores.get(DETALHE_TIPO).map(String::as_str).unwrap_or_default();
+    let data = esquema.formato_da_data(tipo);
     let campos = esquema
         .campos_do_tipo(tipo)
         .into_iter()
-        .map(|(codigo, obrigatorio)| Campo { codigo, obrigatorio })
+        .map(|(codigo, obrigatorio)| Campo {
+            formato: data.filter(|(d, _)| *d == codigo).map(|(_, f)| f),
+            codigo,
+            obrigatorio,
+        })
         .collect();
     let proposta = propor(conn, id, raiz, esquema, escolha);
     let (proposta, falta) = match proposta {

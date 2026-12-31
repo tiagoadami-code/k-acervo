@@ -322,7 +322,7 @@ mod testes {
         assert_eq!(vigia.situacao(&raiz), Some(None));
 
         // Arquivo novo numa subpasta nova.
-        let sub = raiz.join("0002 - XANZILIO");
+        let sub = raiz.join("0002 - EXEMPLO UM");
         fs::create_dir_all(&sub).unwrap();
         fs::write(sub.join("cartão.pdf"), "conteudo").unwrap();
         fs::write(sub.join("!fcinfo.ini"), "[FileCenter]").unwrap();
